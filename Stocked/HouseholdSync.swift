@@ -115,11 +115,16 @@ final class HouseholdSync {
     // and review sheet update live. Populated only on the pull path (see applyHousehold), because
     // the push path has already reconciled through the server.
     private(set) var pendingConflicts: [HouseholdConflict] = []
-    // Set true only while applying a PULL (not a push response), so applyHousehold knows to
-    // divert clobbering overwrites of locally-edited entities into pendingConflicts.
-    // #1 changed-since: the newest household updatedAt we've applied, sent on each pull so the
-    // server can answer "unchanged" cheaply. Lets us poll fast for near-instant sync.
-    private var lastAppliedUpdatedAt: Double = 0
+    private struct HouseholdPullSnapshotCursor {
+        let epoch: UInt64
+        let code: String
+        let updatedAt: Double
+        let revision: Int
+    }
+
+    // A persisted queue checkpoint can survive an interrupted collection write or a push
+    // receipt. Only a snapshot merged in this process can let a later pull skip its body.
+    @ObservationIgnored private var pullSnapshotCursor: HouseholdPullSnapshotCursor?
 
     private func loadQueue() {
         pendingOps = LocalDatabase.shared.loadArray(PendingHouseholdOperation.self,
@@ -675,22 +680,28 @@ final class HouseholdSync {
     /// Pull the latest household snapshot and merge it in, without pushing. Cheap; used by the
     /// auto-sync poller and on foreground so changes made elsewhere appear on their own.
     func pullNow(into store: GuestDataStore) async {
-        guard let code = joinCode, state == .owner || state == .member else { return }
+        guard store.hasCompletedInitialHydration,
+              let code = joinCode, state == .owner || state == .member else { return }
         let epoch = scopeEpoch
-        // #1 changed-since: send the last updatedAt we applied; the server returns a tiny
-        // "unchanged" reply when nothing is new, so frequent polling stays cheap.
+        let cursor = pullSnapshotCursor.flatMap {
+            $0.epoch == epoch && $0.code == code ? $0 : nil
+        }
         // The route marker is transient. Persisting the whole operation queue plus status on every
         // poll cost two disk writes per pull; markPullSucceeded/failure paths persist once.
         syncStatus.activeRoute = .workerPull
         let pullBody: [String: Any] = [
-            "code": code, "since": lastAppliedUpdatedAt,
-            "sinceRevision": syncStatus.checkpoint.serverRevision,
+            "code": code, "since": cursor?.updatedAt ?? 0.0,
+            "sinceRevision": cursor?.revision ?? 0,
             "memberId": memberId, "memberName": myDisplayName,
             "syncProtocolVersion": 2,
             "checkpoint": checkpointDict(syncStatus.checkpoint),
         ]
         let response = await post("/household/pull", pullBody)
         guard isCurrentScope(epoch, code: code) else { return }
+        guard store.hasCompletedInitialHydration else {
+            syncStatus.activeRoute = nil
+            return
+        }
         guard let resp = response else {
             syncStatus.lastError = lastPostFailure?.localizedDescription ?? "Household pull failed."
             syncStatus.consecutiveFailureCount += 1
@@ -713,7 +724,22 @@ final class HouseholdSync {
         }
         _ = await applyHousehold(hh, into: store, detectConflicts: true)
         guard isCurrentScope(epoch, code: code) else { return }
-        if let u = hh["updatedAt"] as? Double { lastAppliedUpdatedAt = u }
+        let raw = (resp["checkpoint"] as? [String: Any]) ?? (hh["checkpoint"] as? [String: Any])
+        let revision = (raw?["serverRevision"] as? NSNumber)?.intValue
+            ?? (resp["revision"] as? NSNumber)?.intValue
+            ?? (hh["revision"] as? NSNumber)?.intValue
+            ?? 0
+        let updatedAt = (hh["updatedAt"] as? Double) ?? 0
+        if let latest = pullSnapshotCursor, latest.epoch == epoch, latest.code == code {
+            // Multiple requests can overlap. Never regress the conditional cursor if an
+            // older response completes later (recipe indexing can suspend the merge).
+            pullSnapshotCursor = HouseholdPullSnapshotCursor(
+                epoch: epoch, code: code, updatedAt: max(latest.updatedAt, updatedAt),
+                revision: max(latest.revision, revision))
+        } else {
+            pullSnapshotCursor = HouseholdPullSnapshotCursor(
+                epoch: epoch, code: code, updatedAt: updatedAt, revision: revision)
+        }
         advanceCheckpoint(response: resp, household: hh)
         markPullSucceeded(route: .workerPull)
     }
@@ -985,7 +1011,6 @@ final class HouseholdSync {
         markQueueCompleted(operationIDs: completedIDs, route: .workerPush, receipt: receipt)
         let counts = await applyHousehold(hh, into: store)
         guard isCurrentScope(epoch, code: code) else { return }
-        if let updated = hh["updatedAt"] as? Double { lastAppliedUpdatedAt = updated }
         advanceCheckpoint(response: resp, household: hh)
         markPullSucceeded(route: .workerPush)
         syncStage = .done(invAdded: counts.inv, groAdded: counts.gro)
@@ -1043,7 +1068,7 @@ final class HouseholdSync {
         pendingOps.removeAll()
         pendingConflicts.removeAll()
         syncStatus = HouseholdSyncStatus()
-        lastAppliedUpdatedAt = 0
+        pullSnapshotCursor = nil
         nextRetryAllowedAt = .distantPast
         backoffIsServerImposed = false
         if persistReset { persistQueue() }
@@ -1056,7 +1081,7 @@ final class HouseholdSync {
         pendingOps.removeAll()
         pendingConflicts.removeAll()
         syncStatus = HouseholdSyncStatus()
-        lastAppliedUpdatedAt = 0
+        pullSnapshotCursor = nil
     }
 
     // MARK: - Activity + members (for the feed and member screens)
@@ -1511,7 +1536,9 @@ final class HouseholdSync {
     private func inventoryDict(_ item: LocalInventoryItem) -> [String: Any] {
         var value: [String: Any] = [
             "id": item.id.uuidString, "name": item.name, "quantity": item.quantity,
-            "zone": item.zone, "level": item.effectiveLevel, "brand": item.brand ?? "",
+            // Expiration remains local. Do not turn its display adjustment into a shared
+            // fill-level edit that will be applied again on a device retaining expiration.
+            "zone": item.zone, "level": item.level, "brand": item.brand ?? "",
             "updatedAt": item.updatedAt, "lastWriterID": item.lastWriterID,
         ]
         value.merge(revisionMetadata(entityID: item.id, entityType: .inventoryItem)) { _, new in new }
@@ -1756,18 +1783,17 @@ final class HouseholdSync {
                     if lockedIDs.contains(r.id) && r.updatedAt != local.updatedAt {
                         recordInventoryConflict(mine: local, theirs: r)
                     } else if HouseholdMergePolicy.remoteWins(remoteUpdatedAt: r.updatedAt, remoteWriterID: r.lastWriterID, localUpdatedAt: local.updatedAt, localWriterID: local.lastWriterID) {
-                        // #19 — the remote wins and the local value is about to be discarded.
-                        // The outcome is unchanged (last-write-wins), but a real local edit no
-                        // longer disappears without a trace the user can find.
-                        if local.updatedAt > 0, local != r {
+                        let merged = local.applyingHouseholdFields(from: r)
+                        // Compare the value actually applied, not a wire stub missing local fields.
+                        if local.updatedAt > 0, local != merged {
                             SyncConflictLog.shared.record(
                                 entityType: "Inventory",
                                 entityName: local.name,
                                 replaced: HouseholdSync.describe(local),
-                                winning: HouseholdSync.describe(r),
+                                winning: HouseholdSync.describe(merged),
                                 writer: r.addedBy ?? "")
                         }
-                        byID[r.id] = r
+                        byID[r.id] = merged
                     }
                 } else if !invTombstones.contains(r.id.uuidString) {
                     byID[r.id] = r; invAdded += 1
