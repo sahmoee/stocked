@@ -1,6 +1,6 @@
 // AppChangelog.swift — Version history and feature changelog for Stocked.
 // HOW TO UPDATE: After each confirmed working build, add a new ChangelogVersion
-// entry at the TOP of the `versions` array. Keep descriptions user-friendly —
+// entry at the TOP of `recentVersions`. Keep descriptions user-friendly —
 // no technical jargon. Think: "what would a home cook want to know?"
 import SwiftUI
 
@@ -63,6 +63,21 @@ struct StockedChangelog {
     // ────────────────────────────────────────────────────────────────────────
 
     static let versions: [ChangelogVersion] = [
+        recentVersions,
+        archiveVersions01,
+        archiveVersions02,
+        archiveVersions03,
+        archiveVersions04,
+        archiveVersions05,
+        archiveVersions06,
+        archiveVersions07,
+        archiveVersions08,
+        archiveVersions09,
+        archiveVersions10,
+        archiveVersions11
+    ].flatMap { $0 }
+
+    private static let recentVersions: [ChangelogVersion] = [
                 // -- 4.30 (build 90) -- Safer saving, faster adding, clearer screens --
                 ChangelogVersion(
                     version: "4.30",
@@ -578,6 +593,9 @@ struct StockedChangelog {
                                title: "Tidier Data & Storage",
                                detail: "Duplicate rows in Data and Storage were combined. One clean list now covers transferring your kitchen, backing up to iCloud, storage and auto backup, deleting iCloud data, and clearing the app."),
             ]),
+    ]
+
+    private static let archiveVersions01: [ChangelogVersion] = [
         // ── 4.11 (build 30) — Quick Update understands brands and clear-all ──
         ChangelogVersion(
             version: "4.11",
@@ -950,6 +968,9 @@ struct StockedChangelog {
                                title: "Move an item straight to your grocery list",
                                detail: "Press and hold an inventory item to move it to the grocery list. It leaves your inventory and lands on your shopping list, with an undo if you change your mind."),
             ]),
+    ]
+
+    private static let archiveVersions02: [ChangelogVersion] = [
         // ── 2.3 (build 4) — Create with AI in the hub grid ────────────────────
         ChangelogVersion(
             version: "2.3",
@@ -1232,6 +1253,9 @@ struct StockedChangelog {
                                title: "Personalize your chef",
                                detail: "You can now give your chef a different skin tone or use your own photo. Tap your chef avatar to choose."),
             ]),
+    ]
+
+    private static let archiveVersions03: [ChangelogVersion] = [
         // ── 07.35 — Build 294 (June 2026) ─────────────────────────────────────
         ChangelogVersion(
             version: "07.35",
@@ -1577,6 +1601,9 @@ struct StockedChangelog {
                                detail: "The walkthrough now includes the Cook tab and points at the right tabs, and its overlay is lighter so you can see the screen behind it.")
             ]
         ),
+    ]
+
+    private static let archiveVersions04: [ChangelogVersion] = [
         // ── 07.9 — Build 268 (June 2026) ──────────────────────────────────────
         ChangelogVersion(
             version: "07.9",
@@ -1991,6 +2018,9 @@ struct StockedChangelog {
                                detail: "The Daily Brief gets the new dark look with an At a Glance row: expiring, to buy, meals available, and prep planned.")
             ]
         ),
+    ]
+
+    private static let archiveVersions05: [ChangelogVersion] = [
         // ── 0.5.2 — Build 237 (June 2026) ──────────────────────────────────────
         ChangelogVersion(
             version: "0.5.2",
@@ -2339,6 +2369,9 @@ struct StockedChangelog {
                                detail: "Removed unused internal screens and components for a lighter, faster app.")
             ]
         ),
+    ]
+
+    private static let archiveVersions06: [ChangelogVersion] = [
         // ── 0.3.10 — Build 211 (June 2026) ─────────────────────────────────────
         ChangelogVersion(
             version: "0.3.10",
@@ -2660,6 +2693,9 @@ struct StockedChangelog {
                                detail: "Internal cleanup to make the recipe import and grocery features more reliable and easier to maintain. No changes to how the app looks or works.")
             ]
         ),
+    ]
+
+    private static let archiveVersions07: [ChangelogVersion] = [
         // ── 0.2.86 — Build 187 (June 2026) ──────────────────────────────────────
         ChangelogVersion(
             version: "0.2.86",
@@ -3020,6 +3056,9 @@ struct StockedChangelog {
                                detail: "The household share now waits longer for iCloud to finish setting up, so the 8-character join code generates reliably.")
             ]
         ),
+    ]
+
+    private static let archiveVersions08: [ChangelogVersion] = [
         // ── 0.2.62 — Build 163 (June 2026) ──────────────────────────────────────
         ChangelogVersion(
             version: "0.2.62",
@@ -3323,6 +3362,9 @@ struct StockedChangelog {
                                detail: "Some background sync features are temporarily paused while we isolate a memory issue. Temporary test build.")
             ]
         ),
+    ]
+
+    private static let archiveVersions09: [ChangelogVersion] = [
         // ── 0.2.37 — Build 138 (June 2026) ──────────────────────────────────────
         ChangelogVersion(
             version: "0.2.37",
@@ -3668,6 +3710,9 @@ struct StockedChangelog {
                                detail: "Recipes now show the total of their built-in step timers up front, so you know roughly how much hands-on timed cooking to expect.")
             ]
         ),
+    ]
+
+    private static let archiveVersions10: [ChangelogVersion] = [
         // ── 0.2.5 — Build 106 (June 2026) ───────────────────────────────────────
         ChangelogVersion(
             version: "0.2.5",
@@ -4154,6 +4199,9 @@ struct StockedChangelog {
                                detail: "Removed redundant build-number row from the settings list (it now lives in the Changelog screen). Preferences shortcut simplified."),
             ]
         ),
+    ]
+
+    private static let archiveVersions11: [ChangelogVersion] = [
         // ── 0.1.5.9 — Build 60 (June 2026) ──────────────────────────────────────
         ChangelogVersion(
             version: "0.1.5.9",
