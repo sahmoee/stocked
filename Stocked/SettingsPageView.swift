@@ -1,4 +1,4 @@
-// Shared settings home for the swipeable drawer and iPad presentation.
+// Shared settings home for the iPhone full-screen and iPad sheet presentations.
 // Section controls keep their existing owners; one item-driven presenter opens details.
 import SwiftUI
 import UIKit
@@ -11,9 +11,6 @@ struct SettingsPageView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @AppStorage(StockedAIPrivacy.kitchenKey) private var kitchenCloudAI = false
     @AppStorage(StockedAIPrivacy.receiptTextKey) private var receiptCloudAI = false
-
-    var onClose: (() -> Void)? = nil
-    var onBack: (() -> Void)? = nil
 
     // ── Accordion state — one section open at a time ────────────────
     private enum SettingsSection: String, CaseIterable {
@@ -40,9 +37,9 @@ struct SettingsPageView: View {
 
     var body: some View {
         ZStack {
-            session.themeBgColor.ignoresSafeArea()
+            session.themeCardColor.ignoresSafeArea()
             ScrollView(showsIndicators: false) {
-                VStack(spacing: 12) {
+                VStack(spacing: 3) {
                     profileCard
                     sectionHeading("MAKE IT YOURS", detail: "A kitchen that feels like you.")
                     accordion(.appearance, icon: "paintpalette.fill", tint: session.accentColor,
@@ -113,31 +110,20 @@ struct SettingsPageView: View {
                     BuildInfoFooter()
                         .padding(.top, 10)
                 }
-                .padding(.horizontal, 18).padding(.vertical, 12)
+                .frame(maxWidth: 660)
+                .padding(.horizontal, 20).padding(.vertical, 12)
+                .frame(maxWidth: .infinity)
             }
         }
-        .stockedPresentationSurface()
+        .stockedPresentationSurface(width: .full, canvasColor: session.themeCardColor)
         .stockedInlineTitle("Settings")
         .qaScreen("Settings")
         .toolbar {
-            if let onBack {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button(action: onBack) {
-                        Image(systemName: "chevron.left")
-                            .foregroundStyle(session.themeTextColor)
-                            .frame(minWidth: 44, minHeight: 44)
-                    }
-                    .accessibilityLabel("Back to menu")
-                }
-            }
             ToolbarItem(placement: .topBarTrailing) {
-                Button { if let onClose { onClose() } else { dismiss() } } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .scaledFont(20)
-                        .foregroundStyle(session.themeSecondaryText)
-                        .frame(minWidth: 44, minHeight: 44)
-                }
-                .a11yButton("Close settings")
+                Button("Done") { dismiss() }
+                    .fontWeight(.semibold)
+                    .foregroundStyle(session.themeTextColor)
+                    .accessibilityIdentifier("settings.done")
             }
         }
         .stockedSheet(item: $activeSheet) { sheet in
@@ -204,10 +190,9 @@ struct SettingsPageView: View {
                 Image(systemName: "chevron.right")
                     .foregroundStyle(session.themeSecondaryText).accessibilityHidden(true)
             }
-            .padding(20)
+            .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(session.accentColor.opacity(0.09), in: RoundedRectangle(cornerRadius: 24))
-            .overlay(RoundedRectangle(cornerRadius: 24).strokeBorder(session.accentColor.opacity(0.16)))
+            .background(session.accentColor.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
         }
         .buttonStyle(.plain)
         .accessibilityHint("Edit your profile")
@@ -220,7 +205,7 @@ struct SettingsPageView: View {
             Text(detail).scaledFont(13).foregroundStyle(session.themeSecondaryText)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.top, 18).padding(.bottom, 4)
+        .padding(.top, 23).padding(.bottom, 5)
         .accessibilityAddTraits(.isHeader)
     }
 
@@ -252,15 +237,10 @@ struct SettingsPageView: View {
                     .foregroundStyle(session.themeSecondaryText)
                     .accessibilityHidden(true)
             }
-            .padding(16)
-            .background(
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .fill(session.themeCardColor)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 20, style: .continuous)
-                            .strokeBorder(session.accentColor.opacity(session.isDarkMode ? 0.12 : 0.08), lineWidth: 1)
-                    )
-            )
+            .padding(.horizontal, 8)
+            .padding(.vertical, 12)
+            .frame(minHeight: 44)
+            .overlay(alignment: .bottom) { Divider().accessibilityHidden(true) }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -304,12 +284,15 @@ struct SettingsPageView: View {
                         .rotationEffect(.degrees(isOpen ? 180 : 0))
                         .accessibilityHidden(true)
                 }
-                .padding(16)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 12)
+                .frame(minHeight: 44)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .a11yButton(title, hint: isOpen ? "Collapse" : "Expand")
             .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
+            .accessibilityIdentifier("settings.section.\(section.rawValue)")
 
             if isOpen {
                 Divider().padding(.horizontal, 16)
@@ -320,14 +303,7 @@ struct SettingsPageView: View {
                 .transition(.opacity.combined(with: .stockedMove(edge: .top)))
             }
         }
-        .background(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .fill(session.themeCardColor)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 20, style: .continuous)
-                        .strokeBorder(session.accentColor.opacity(session.isDarkMode ? 0.12 : 0.08), lineWidth: 1)
-                )
-        )
+        .overlay(alignment: .bottom) { Divider().accessibilityHidden(true) }
     }
 
     // MARK: - Preferences

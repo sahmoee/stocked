@@ -19,6 +19,8 @@ struct GlobalSearchView: View {
     @State private var selectedUserRecipe: UserRecipe?
     @State private var selectedFood: IngredientEntry?
     @State private var selectedTool: ToolboxTool?
+    @State private var selectedInventoryItem: LocalInventoryItem?
+    @State private var showMissingInventoryItem = false
 
     // Drive search and its empty state from the same normalized text.
     private var effectiveQuery: String { GlobalSearchEngine.normalizedQuery(query) }
@@ -295,6 +297,15 @@ struct GlobalSearchView: View {
         .stockedSheet(item: $selectedFood) { food in
             IngredientInfoSheet(entry: food).environment(session)
         }
+        .stockedSheet(item: $selectedInventoryItem) { item in
+            NavigationStack { EditItemSheet(item: item).environment(session) }
+                .stockedPresentationSurface()
+        }
+        .alert("Item No Longer Available", isPresented: $showMissingInventoryItem) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("This item was removed from your kitchen. Refresh your search to see the latest results.")
+        }
         .stockedSheet(item: $selectedTool) { tool in
             NavigationStack {
                 KitchenToolboxView().destination(for: tool)
@@ -399,8 +410,13 @@ struct GlobalSearchView: View {
                     selectedUserRecipe = recipe
                 case .foodItem(let food):
                     selectedFood = food          // "learn more" about an ingredient
-                case .inventoryItem:
-                    close(); navigate(to: .inventory)
+                case .inventoryItem(let result):
+                    if let current = store.inventoryItems.first(where: { $0.id == result.id }) {
+                        selectedInventoryItem = current
+                    } else {
+                        search.updateQuery(query)
+                        showMissingInventoryItem = true
+                    }
                 case .groceryItem:
                     close(); navigate(to: .grocery)
                 case .pastMeal:

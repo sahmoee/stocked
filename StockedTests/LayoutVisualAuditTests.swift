@@ -150,6 +150,36 @@ final class LayoutVisualAuditTests: XCTestCase {
         #endif
     }
 
+    /// Settings visual coverage uses the same adaptive page as the phone cover and tablet sheet.
+    /// This does not replace interaction testing of presentation and nested sheets.
+    func testCaptureSettingsAtStandardAndLargestAccessibilitySize() async throws {
+        #if !targetEnvironment(simulator)
+        throw XCTSkip("Use a disposable simulator.")
+        #else
+        let session = AppSession()
+        guard session.accountType == .guest, session.appleUserID.isEmpty,
+              session.householdCode.isEmpty else {
+            throw XCTSkip("Use an unsigned-in simulator without a linked household.")
+        }
+        let oldDark = session.isDarkMode
+        let oldTheme = session.lightTheme
+        defer {
+            session.isDarkMode = oldDark
+            session.lightTheme = oldTheme
+        }
+        for (name, dark, size) in [
+            ("stocked-settings-light-standard", false, DynamicTypeSize.large),
+            ("stocked-settings-light-ax5", false, .accessibility5),
+            ("stocked-settings-dark-standard", true, .large),
+            ("stocked-settings-dark-ax5", true, .accessibility5)
+        ] {
+            session.isDarkMode = dark
+            try await capture(name, session: session, typeSize: size, scroll: true,
+                              view: AnyView(NavigationStack { SettingsPageView() }))
+        }
+        #endif
+    }
+
     func testFirstRunScreensAndUndoToast() async throws {
         #if targetEnvironment(simulator)
         let session = AppSession()

@@ -1,0 +1,39 @@
+# Stocked UI and interaction audit
+
+Baseline: iPhone/TestFlight candidate 5.0.2 (462), source b6aa8d11.
+Run on unsigned, disposable simulators using synthetic fixtures. Do not sign in,
+attach a real household, or test destructive confirmation buttons on real data.
+
+## Changes in this candidate
+- Settings: preserve existing editable preferences and typography, open a full-width
+  iPhone page or a centered iPad sheet, and use one Done control. Replace individual
+  heavy cards with readable grouped rows and stable accessibility identifiers.
+- Recipe import: route the shortcut to the existing pending-import state, not to an
+  unobserved notification. Preserve the current Recipes stack if already selected.
+- Pantry search opens the selected item in its existing editor by stable ID;
+  if it was removed, Search stays open with an explanation.
+- Receipt review: separate selection, name editing, quantity and storage controls.
+  Use minimum tap targets and descriptive labels; resolve edits against stable IDs
+  so bulk removal cannot redirect them to a neighboring receipt line.
+
+## Coverage ledger
+| Surface | Exercise |
+|---|---|
+| First run | Cold launch, guest path, step navigation, cancel and return |
+| Home | Tabs, Daily Brief, quick actions, search, widgets and settings entry |
+| Kitchen | Empty/rich lists, zones, add/edit, brand, quantity, scan review and undo |
+| Cook | Cook Now/Later, pantry filters, planner, timer and pause/resume |
+| Recipes | Search/saved, finder, sites, URL/photo/text imports and AI entry |
+| Grocery | Add/edit/check/offline import, organize, store and pantry review |
+| Settings | Open on first tap, Done, expand/collapse, detail forms, nested dismissal |
+| Accessibility | Small iPhone, iPad regular/compact, dark/light, largest text, Reduce Motion |
+| Online/device boundary | Live account and remote services, camera, Watch and sharing: verify separately |
+
+## Findings awaiting runtime verification
+- Global Search passes some Grocery and meal results to their tab root
+  rather than the tapped record. Recipe results use a detail route.
+- Expiry notifications can target a pantry item before the receiver view mounts.
+- The Grocery header may crowd its controls at the largest accessibility sizes.
+
+Record each row as passed, reproduced, or not tested; counting rendered views
+or checked source call sites is not evidence that every control works.

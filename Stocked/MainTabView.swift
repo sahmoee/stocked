@@ -74,7 +74,7 @@ struct MainTabView: View {
         }
     }
 
-    func navigate(to tab: StockedTab) {
+    func navigate(to tab: StockedTab, popOnReselect: Bool = true) {
         motion.animate(.standard, intent: .spatial) {
             showDrawer   = false
             showBrief    = false
@@ -91,7 +91,7 @@ struct MainTabView: View {
         if selected == tab {
             // One accepted re-tap still pops to root. Additional taps during the stack
             // transition are ignored so they cannot queue multiple full-tree rebuilds.
-            guard rootPopGate.shouldAccept() else { return }
+            guard popOnReselect, rootPopGate.shouldAccept() else { return }
             rootPopID[tab] = UUID()   // iPhone: .id rebuild pops the current tab to root
             NotificationCenter.default.post(name: .stockedPopToRoot, object: nil)   // iPad path
             return
@@ -116,12 +116,20 @@ struct MainTabView: View {
     // the crash when opening Scan Receipt from the drawer.
     func performDrawerQuickAction(_ action: DrawerQuickAction) {
         motion.animate(.standard, intent: .spatial) { showDrawer = false }
+        // The drawer is an in-tree overlay, not a UIKit presentation that must
+        // finish dismissing. Route Settings at the stable root immediately.
+        if case .settings = action {
+            if device == .tablet { showSettingsSheet = true }
+            else { showSettingsPage = true }
+            return
+        }
         Task { @MainActor in
             if motion.permitsSpatialMotion {
                 try? await Task.sleep(nanoseconds: 320_000_000)
             }
             guard !Task.isCancelled else { return }
             switch action {
+            case .settings: break // handled above without delayed navigation
             case .scanReceipt: showReceipt   = true
             case .scanBarcode: showBarcode   = true
             case .quickUpdate: activeDrawerSheet = .quickUpdate
@@ -160,6 +168,8 @@ struct MainTabView: View {
         var id: Int { rawValue }
     }
     @State private var activeDrawerSheet: DrawerActionSheet? = nil
+    @State private var showSettingsPage = false
+    @State private var showSettingsSheet = false
     @State private var showDrawer    = false
     @State private var showBrief     = false
     // iPad navigation is persistent. It never auto-hides while scrolling or after idle time.
@@ -239,8 +249,10 @@ struct MainTabView: View {
             case .editProfile: activeDrawerSheet = .editProfile
             case .preferredStore: activeDrawerSheet = .storePopout
             case .importRecipe:
-                navigate(to: .recipes)
-                NotificationCenter.default.post(name: .stockedOpenRecipeImport, object: nil)
+                navigate(to: .recipes, popOnReselect: false)
+                // Recipe Vault consumes this on mount or change; a notification sent
+                // while switching tabs can be lost before its destination is mounted.
+                session.pendingRecipeImport = true
             case .homeWidgets:
                 navigate(to: .home)
                 NotificationCenter.default.post(name: .stockedOpenHomeWidgets, object: nil)
@@ -354,6 +366,12 @@ struct MainTabView: View {
         }
         // Account sheets — presented from the stable root (not from inside the drawer's
         // List), so they open first-tap and the system dismiss() works.
+        .fullScreenCover(isPresented: $showSettingsPage) {
+            NavigationStack { SettingsPageView().environment(session) }
+        }
+        .stockedSheet(isPresented: $showSettingsSheet) {
+            NavigationStack { SettingsPageView().environment(session) }
+        }
         .stockedSheet(item: $activeDrawerSheet) { sheet in
             Group {
                 switch sheet {

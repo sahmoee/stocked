@@ -469,14 +469,14 @@ struct ReceiptScannerView: View {
                     ScrollView(showsIndicators: false) {
                         VStack(spacing: 14) {
                             // Grouped review: Confident / Needs review / Ignored, so the user's
-                            // eye goes to what actually needs checking. Groups line-item indices
+                            // eye goes to what actually needs checking. Groups line items
                             // by their ReviewGroup (shared vocabulary used across every AI-review
                             // screen), then renders each section.
                             ForEach(reviewSections, id: \.group) { section in
                                 VStack(alignment: .leading, spacing: 8) {
-                                    reviewSectionHeader(section.group, count: section.indices.count)
-                                    ForEach(section.indices, id: \.self) { i in
-                                        reviewRow(index: i)
+                                    reviewSectionHeader(section.group, count: section.items.count)
+                                    ForEach(section.items) { item in
+                                        reviewRow(item: item)
                                     }
                                 }
                             }
@@ -554,15 +554,13 @@ struct ReceiptScannerView: View {
         .clipShape(RoundedRectangle(cornerRadius: StockedUI.cornerRadiusMd))
     }
 
-    /// Line-item indices grouped into the three ReviewGroup buckets (Confident / Needs review /
-    /// Ignored), each internally sorted lowest-confidence-first, and only non-empty groups, in
-    /// display order. Drives the grouped review list.
-    private var reviewSections: [(group: ReviewGroup, indices: [Int])] {
-        let byGroup = Dictionary(grouping: lineItems.indices) { lineItems[$0].reviewGroup }
-        return byGroup
+    /// Nonempty groups in review order; lowest-confidence items first.
+    /// The rows retain item IDs instead of inheriting each other's local state on removal.
+    private var reviewSections: [(group: ReviewGroup, items: [ReceiptLineItem])] {
+        Dictionary(grouping: lineItems, by: \.reviewGroup)
             .sorted { $0.key < $1.key }
             .map { (group: $0.key,
-                    indices: $0.value.sorted { lineItems[$0].confidence < lineItems[$1].confidence }) }
+                    items: $0.value.sorted { $0.confidence < $1.confidence }) }
     }
 
     /// Header for a grouped-review section (Confident / Needs review / Ignored).
@@ -586,12 +584,15 @@ struct ReceiptScannerView: View {
         .padding(.top, 4)
     }
 
-    func reviewRow(index: Int) -> some View {
-        let item = lineItems[index]
-        return ReviewRowView(
+    func reviewRow(item: ReceiptLineItem) -> some View {
+        ReviewRowView(
             item: item,
-            onToggle: { lineItems[index].isChecked.toggle() },
+            onToggle: {
+                guard let index = lineItems.firstIndex(where: { $0.id == item.id }) else { return }
+                lineItems[index].isChecked.toggle()
+            },
             onCorrect: { corrected in
+                guard let index = lineItems.firstIndex(where: { $0.id == item.id }) else { return }
                 ReceiptAbbreviationDatabase.shared.recordCorrection(raw: item.rawText, corrected: corrected)
                 // #13 — the store is recorded alongside the correction so two chains that use the
                 // same abbreviation for different products stop overwriting each other.
@@ -604,12 +605,14 @@ struct ReceiptScannerView: View {
                 lineItems[index].resolved = corrected
             },
             onZoneChange: { newZone in
+                guard let index = lineItems.firstIndex(where: { $0.id == item.id }) else { return }
                 AICorrectionStore.shared.record(kind: .zone, original: item.rawText,
                                                 predicted: item.zone, final: newZone,
                                                 outcome: newZone == item.zone ? .accepted : .edited)
                 lineItems[index].zone = newZone
             },
             onQuantityChange: { newQty in
+                guard let index = lineItems.firstIndex(where: { $0.id == item.id }) else { return }
                 AICorrectionStore.shared.record(kind: .quantity, original: item.rawText,
                                                 predicted: String(item.quantity), final: String(max(1, newQty)),
                                                 outcome: newQty == item.quantity ? .accepted : .edited)
@@ -641,151 +644,93 @@ private struct ReviewRowView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 14) {
-                Button { onToggle() } label: {
-                    Image(systemName: item.isChecked ? "checkmark.circle.fill" : "circle")
-                        .scaledFont(22)
-                        .foregroundStyle(item.isChecked ? Color.stockedSuccessInk : Color.stockedCharcoal.opacity(0.7))
-                }.buttonStyle(.plain)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .top, spacing: 8) {
+                    Button(action: onToggle) {
+                        Image(systemName: item.isChecked ? "checkmark.circle.fill" : "circle")
+                            .scaledFont(22)
+                            .foregroundStyle(item.isChecked ? Color.stockedSuccessInk : session.themeSecondaryText)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Include \(item.resolved)")
+                    .accessibilityValue(item.isChecked ? "Included" : "Not included")
 
-                VStack(alignment: .leading, spacing: 2) {
-                    if editing {
-                        TextField("Correct name…", text: $editText, onCommit: {
-                            let trimmed = editText.trimmingCharacters(in: .whitespaces)
-                            if !trimmed.isEmpty {
-                                onCorrect(trimmed)
-                                // Prompt to save as abbreviation if token was unknown
-                                if wasUnknown {
-                                    lastCorrected = trimmed
-                                    withAnimation { showSaveAbbrev = true }
-                                }
-                            }
-                            editing = false
-                        })
-                        .scaledFont(15, weight: .semibold)
-                        .foregroundStyle(session.isDarkMode ? Color.stockedWhite : Color.stockedCharcoal)
-                        .textFieldStyle(.plain)
-                    } else {
-                        HStack(spacing: 6) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        if editing {
+                            TextField("Correct name…", text: $editText)
+                                .scaledFont(15, weight: .semibold)
+                                .foregroundStyle(session.themeTextColor)
+                                .textFieldStyle(.plain)
+                                .frame(minHeight: 44)
+                                .onSubmit(saveCorrection)
+                        } else {
                             Text(item.resolved)
                                 .scaledFont(15, weight: .semibold)
                                 .foregroundStyle(session.themeTextColor)
                                 .strikethrough(!item.isChecked)
-                            // Shared provenance badge (AI parsed / Needs review) — same
-                            // vocabulary the rest of the app uses, replacing the ad-hoc dot.
+                                .fixedSize(horizontal: false, vertical: true)
                             SourceBadgeView(badge: item.badge)
-                        }
-                        if item.rawText.uppercased() != item.resolved.uppercased() {
-                            Text("Was: \(item.rawText)")
-                                .scaledFont(10)
-                                .foregroundStyle(session.themeTextColor.opacity(0.7))
+                            if item.rawText.uppercased() != item.resolved.uppercased() {
+                                Text("Was: \(item.rawText)")
+                                    .scaledFont(10)
+                                    .foregroundStyle(session.themeSecondaryText)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
                         }
                     }
-                    HStack(spacing: 6) {
-                        Text(item.zone)
-                            .scaledFont(11)
-                            .foregroundStyle(session.themeSecondaryText)
-                        if let brand = item.brand, !brand.isEmpty {
-                            Text(brand)
-                                .scaledFont(10, weight: .medium)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+
+                    if !editing {
+                        Button {
+                            editText = item.resolved
+                            editing = true
+                        } label: {
+                            Image(systemName: "pencil.circle")
+                                .scaledFont(18)
                                 .foregroundStyle(session.themeSecondaryText)
-                                .padding(.horizontal, 6).padding(.vertical, 1)
-                                .background(session.themeTextColor.opacity(0.08))
-                                .clipShape(Capsule())
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
                         }
-                        if let price = item.totalPrice ?? item.unitPrice {
-                            Text(String(format: "$%.2f", price))
-                                .scaledFont(11, weight: .semibold)
-                                .foregroundStyle(session.themeSecondaryText)
-                        }
-
-                        // Inline quantity stepper — a misread count (e.g. "2LB" read as 1)
-                        // is fixed here without re-scanning.
-                        HStack(spacing: 0) {
-                            Button {
-                                onQuantityChange(max(1, item.quantity - 1))
-                                HapticManager.select()
-                            } label: {
-                                Image(systemName: "minus")
-                                    .scaledFont(10, weight: .bold)
-                                    .foregroundStyle(item.quantity > 1 ? session.themeTextColor : session.themeTextColor.opacity(0.7))
-                                    .frame(width: 22, height: 20)
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(item.quantity <= 1)
-
-                            Text("×\(item.quantity)")
-                                .scaledFont(11, weight: .bold)
-                                .foregroundStyle(session.themeSecondaryText)
-                                .frame(minWidth: 22)
-
-                            Button {
-                                onQuantityChange(item.quantity + 1)
-                                HapticManager.select()
-                            } label: {
-                                Image(systemName: "plus")
-                                    .scaledFont(10, weight: .bold)
-                                    .foregroundStyle(session.themeTextColor)
-                                    .frame(width: 22, height: 20)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                        .background(session.themeTextColor.opacity(0.06))
-                        .clipShape(Capsule())
-
-                        if item.confidence < 60 {
-                            Text("Uncertain — tap to correct")
-                                .scaledFont(10, weight: .semibold)
-                                .foregroundStyle(Color.stockedWarningInk)
-                        }
-                    }
-                }
-
-                Spacer()
-
-                // Correct button
-                if !editing {
-                    Button {
-                        editText = item.resolved
-                        editing = true
-                    } label: {
-                        Image(systemName: "pencil.circle")
-                            .scaledFont(18)
-                            .foregroundStyle(session.themeTextColor.opacity(0.7))
-                    }.buttonStyle(.plain)
-                } else {
-                    HStack(spacing: 8) {
-                        Button("Save") {
-                            let trimmed = editText.trimmingCharacters(in: .whitespaces)
-                            if !trimmed.isEmpty {
-                                onCorrect(trimmed)
-                                if wasUnknown {
-                                    lastCorrected = trimmed
-                                    withAnimation { showSaveAbbrev = true }
-                                }
-                            }
-                            editing = false
-                        }
-                        .scaledFont(13, weight: .bold).foregroundStyle(Color.stockedAccentInk)
                         .buttonStyle(.plain)
-                        Button("Cancel") { editing = false }
-                            .scaledFont(12).foregroundStyle(session.themeTextColor.opacity(0.7))
-                            .buttonStyle(.plain)
+                        .accessibilityLabel("Correct name for \(item.resolved)")
                     }
                 }
 
-                // Zone picker
-                Menu {
-                    ForEach(["Fridge","Freezer","Pantry","Staples"], id: \.self) { z in
-                        Button(z) { onZoneChange(z) }
+                if editing {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 12) { correctionActions }
+                        VStack(alignment: .leading, spacing: 8) { correctionActions }
                     }
-                } label: {
-                    Text(item.zone)
-                        .scaledFont(12, weight: .semibold)
-                        .foregroundStyle(Color.stockedAccentInk)
-                        .padding(.horizontal, 10).padding(.vertical, 5)
-                        .background(Color.stockedCharcoal.opacity(0.08))
-                        .clipShape(RoundedRectangle(cornerRadius: StockedUI.cornerRadiusSm))
+                }
+                if let brand = item.brand, !brand.isEmpty {
+                    Text(brand)
+                        .scaledFont(11)
+                        .foregroundStyle(session.themeSecondaryText)
+                }
+                if let price = item.totalPrice ?? item.unitPrice {
+                    Text(price, format: .currency(code: "USD"))
+                        .scaledFont(11, weight: .semibold)
+                        .foregroundStyle(session.themeSecondaryText)
+                }
+                if item.confidence < 60 {
+                    Text("Uncertain — review the item name")
+                        .scaledFont(11, weight: .semibold)
+                        .foregroundStyle(Color.stockedWarningInk)
+                }
+
+                // Allow fixed-size targets to wrap into their own rows rather than squeezing
+                // the item name and its controls on narrow devices or at large text sizes.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) {
+                        quantityControls
+                        zonePicker.fixedSize(horizontal: true, vertical: false)
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        quantityControls
+                        zonePicker
+                    }
                 }
             }
             .padding(14)
@@ -793,9 +738,6 @@ private struct ReviewRowView: View {
                         ? Color.stockedWhite.opacity(0.35)
                         : session.themeTextColor.opacity(0.04))
             .clipShape(RoundedRectangle(cornerRadius: StockedUI.cornerRadiusMd))
-            .contentShape(Rectangle())
-            .onTapGesture { if !editing { onToggle() } }
-            .accessibilityAddTraits(.isButton)
             .stockedAnimation(.selection, intent: .spatial, value: item.isChecked)
 
             // ── Auto-learn abbreviation prompt ──────────────────────
@@ -828,6 +770,97 @@ private struct ReviewRowView: View {
             }
         }
     }
+
+    @ViewBuilder
+    private var correctionActions: some View {
+        Button(action: saveCorrection) {
+            Text("Save")
+                .scaledFont(13, weight: .bold)
+                .foregroundStyle(Color.stockedAccentInk)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(editText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        Button {
+            editing = false
+        } label: {
+            Text("Cancel")
+                .scaledFont(12)
+                .foregroundStyle(session.themeSecondaryText)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func saveCorrection() {
+        let trimmed = editText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        onCorrect(trimmed)
+        if wasUnknown {
+            lastCorrected = trimmed
+            withAnimation { showSaveAbbrev = true }
+        }
+        editing = false
+    }
+
+    private var quantityControls: some View {
+        HStack(spacing: 0) {
+            quantityButton(symbol: "minus", label: "Decrease quantity") {
+                onQuantityChange(max(1, item.quantity - 1))
+            }
+            .disabled(item.quantity <= 1)
+
+            Text("×\(item.quantity)")
+                .scaledFont(11, weight: .bold)
+                .foregroundStyle(session.themeSecondaryText)
+                .frame(minWidth: 22)
+                .accessibilityLabel("Quantity \(item.quantity)")
+
+            quantityButton(symbol: "plus", label: "Increase quantity") {
+                guard item.quantity < Int.max else { return }
+                onQuantityChange(item.quantity + 1)
+            }
+            .disabled(item.quantity == Int.max)
+        }
+        .background(session.themeTextColor.opacity(0.06), in: Capsule())
+    }
+
+    private func quantityButton(symbol: String, label: LocalizedStringKey, action: @escaping () -> Void) -> some View {
+        Button {
+            action()
+            HapticManager.select()
+        } label: {
+            Image(systemName: symbol)
+                .scaledFont(13, weight: .bold)
+                .foregroundStyle(session.themeTextColor)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+
+    private var zonePicker: some View {
+        Menu {
+            ForEach(["Fridge", "Freezer", "Pantry", "Staples"], id: \.self) { zone in
+                Button(zone) { onZoneChange(zone) }
+            }
+        } label: {
+            Text(item.zone)
+                .scaledFont(12, weight: .semibold)
+                .foregroundStyle(Color.stockedAccentInk)
+                .padding(.horizontal, 10)
+                .frame(minWidth: 44, minHeight: 44)
+                .background(session.themeTextColor.opacity(0.06),
+                            in: RoundedRectangle(cornerRadius: StockedUI.cornerRadiusSm))
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel("Storage location")
+        .accessibilityValue(item.zone)
+    }
+
 }
 
 // MARK: - ReceiptScannerView extension continued

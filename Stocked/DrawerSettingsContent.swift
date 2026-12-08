@@ -303,7 +303,7 @@ struct SidebarContent: View {
 
 // MARK: - Drawer Content (iPhone)
 // Quick actions the drawer can request; MainTabView performs them after closing the drawer.
-enum DrawerQuickAction { case scanReceipt, scanBarcode, quickUpdate, addItems, search, stats, databases, editProfile, notifications, household, activity, dataStorage, transferKitchen, recipeSources, storePopout, homeWidgets }
+enum DrawerQuickAction { case settings, scanReceipt, scanBarcode, quickUpdate, addItems, search, stats, databases, editProfile, notifications, household, activity, dataStorage, transferKitchen, recipeSources, storePopout, homeWidgets }
 
 struct DrawerContent: View {
     // One enum drives a SINGLE .sheet(item:) (see DrawerSheet note above) so these present
@@ -313,7 +313,6 @@ struct DrawerContent: View {
         var id: Int { rawValue }
     }
     @State private var activeHomeSheet: HomeSheet? = nil
-    @State private var showsSettings = false
     @State private var orderStore = DrawerOrderStore.shared   // rearrangeable drawer rows
     @Environment(AppSession.self) var session
     @Environment(\.stockedMotion) private var motion
@@ -406,7 +405,7 @@ struct DrawerContent: View {
                     drawerButton("Home Widgets", icon: "square.grid.2x2") { runQuick(.homeWidgets) {} }
                     // The full Settings home — Preferences, Notifications, Data & Storage,
                     // Account (Log Out / Delete Account), and Help Center all live there now.
-                    drawerButton("Settings", icon: "gearshape.fill") { showsSettings = true }
+                    drawerButton("Settings", icon: "gearshape.fill") { runQuick(.settings) {} }
                         .accessibilityLabel("Open kitchen settings")
                         .accessibilityIdentifier("drawer.settings")
                 } header: { drawerHeader("Settings") }
@@ -440,19 +439,6 @@ struct DrawerContent: View {
             // Shadow the panel, not every row and glyph in the moving List.
             session.themeBgColor.ignoresSafeArea()
                 .shadow(color: .black.opacity(0.2), radius: 20, x: 8, y: 0)
-        }
-        .accessibilityHidden(showsSettings)
-        .overlay {
-            if showsSettings {
-                NavigationStack {
-                    SettingsPageView(
-                        onClose: { motion.animate(.navigation, intent: .spatial) { showDrawer = false } },
-                        onBack: { showsSettings = false }
-                    )
-                        .environment(session)
-                }
-                .background(session.themeBgColor)
-            }
         }
         // Edit Profile opens from the chef row. All four present via one .sheet(item:).
         .stockedSheet(item: $activeHomeSheet) { sheet in
