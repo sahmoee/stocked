@@ -199,6 +199,28 @@ final class LayoutVisualAuditTests: XCTestCase {
         #endif
     }
 
+    func testAddWidgetsGalleryUsesTheActualHomePresentation() async throws {
+        #if !targetEnvironment(simulator)
+        throw XCTSkip("Use a disposable simulator.")
+        #else
+        let session = AppSession()
+        guard session.accountType == .guest, session.appleUserID.isEmpty,
+              session.householdCode.isEmpty else {
+            throw XCTSkip("Use an unsigned-in simulator without a linked household.")
+        }
+        let previous = session.isDarkMode
+        defer { session.isDarkMode = previous }
+        for (name, dark, size) in [("light", false, DynamicTypeSize.large),
+                                   ("dark-ax5", true, .accessibility5)] {
+            session.isDarkMode = dark
+            try await capture("photo-add-widgets-\(name)", session: session, typeSize: size,
+                              requireRenderedBody: true, waitForSheet: true, afterMount: {
+                NotificationCenter.default.post(name: .stockedOpenHomeWidgets, object: nil)
+            }, view: AnyView(NavigationStack { HomeView() }))
+        }
+        #endif
+    }
+
     func testPhotographedStockedFormsRenderOnCompactAndLargeType() async throws {
         #if !targetEnvironment(simulator)
         throw XCTSkip("Use a disposable simulator.")
@@ -392,7 +414,8 @@ final class LayoutVisualAuditTests: XCTestCase {
     private func capture(_ name: String, session: AppSession, typeSize: DynamicTypeSize,
                          selectedTab: StockedTab? = nil, scroll: Bool = false,
                          expectedSheetRGB: [UInt8]? = nil, requireRenderedBody: Bool = false,
-                         expectPartialSheet: Bool = false, view: AnyView) async throws {
+                         expectPartialSheet: Bool = false, waitForSheet: Bool = false,
+                         afterMount: (() -> Void)? = nil, view: AnyView) async throws {
         guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else {
             XCTFail("A simulator window scene is required for actual-width screenshots")
             return
@@ -426,10 +449,16 @@ final class LayoutVisualAuditTests: XCTestCase {
         hosting.view.layoutIfNeeded()
         try await Task.sleep(for: .milliseconds(650))
         hosting.view.layoutIfNeeded()
+        afterMount?()
         if expectedSheetRGB != nil {
             XCTAssertNotNil(hosting.presentedViewController, "Expected a native sheet presentation")
         }
-        if expectPartialSheet {
+        if expectPartialSheet || waitForSheet {
+            let presentationDeadline = Date().addingTimeInterval(6)
+            while hosting.presentedViewController?.presentationController == nil
+                      && Date() < presentationDeadline {
+                try await Task.sleep(for: .milliseconds(100))
+            }
             let controller = try XCTUnwrap(hosting.presentedViewController?.presentationController)
             let frame = controller.frameOfPresentedViewInContainerView
             let container = try XCTUnwrap(controller.containerView)
@@ -446,13 +475,15 @@ final class LayoutVisualAuditTests: XCTestCase {
                 visible = sheetLayer.convert(sheetLayer.bounds, to: containerLayer).intersection(bounds)
             } while (visible.isNull || visible.height < frame.height * 0.90
                         || visible.width < frame.width * 0.90) && Date() < deadline
-            XCTAssertFalse(visible.isNull, "Settings must be visible")
-            XCTAssertGreaterThan(visible.width, 200, "Settings must have rendered")
-            XCTAssertGreaterThan(visible.height, 200, "Settings must have rendered")
+            XCTAssertFalse(visible.isNull, "Sheet must be visible")
+            XCTAssertGreaterThan(visible.width, 200, "Sheet must have rendered")
+            XCTAssertGreaterThan(visible.height, 200, "Sheet must have rendered")
             XCTAssertGreaterThanOrEqual(visible.height, frame.height * 0.90,
-                                        "Settings must finish sliding into view")
-            XCTAssertTrue(frame.height + 20 < bounds.height || frame.width + 20 < bounds.width,
-                          "The Settings sheet must leave the source screen visible")
+                                        "Sheet must finish sliding into view")
+            if expectPartialSheet {
+                XCTAssertTrue(frame.height + 20 < bounds.height || frame.width + 20 < bounds.width,
+                              "The Settings sheet must leave the source screen visible")
+            }
         }
         try attach(name, window: window, expectedSheetRGB: expectedSheetRGB,
                    requireRenderedBody: requireRenderedBody)
