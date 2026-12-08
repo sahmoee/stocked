@@ -25,8 +25,7 @@ nonisolated enum StockedDesignVariant: String, CaseIterable, Codable, Sendable, 
         self = .current
     }
 
-    /// The persisted selection. Typography and geometry helpers that have no environment
-    /// (static font constructors, StockedUI constants) read this, like App Font does.
+    /// The persisted selection. Geometry helpers with no environment read this.
     static var active: StockedDesignVariant {
         StockedDesignVariant(storedValue: UserDefaults.standard.string(forKey: defaultsKey))
     }
@@ -74,32 +73,12 @@ nonisolated enum StockedDesignVariant: String, CaseIterable, Codable, Sendable, 
         }
     }
 
-    /// Typeface for a requested design role when the user keeps the default (Serif) App
-    /// Font. Explicit Rounded/Monospace/System choices are never overridden. `nil` means
-    /// "use the existing behavior".
-    func typeface(for requested: Font.Design) -> StockedVariantTypeface? {
-        switch (self, requested) {
-        case (.pantryJournal, .serif):    return .custom("Georgia")
-        case (.pantryJournal, .default):  return .custom("AvenirNext-Regular")
-        case (.kitchenStandard, .serif),
-             (.kitchenStandard, .default): return .system(.default)
-        case (.eveningTable, .serif):     return .custom("Georgia")
-        case (.eveningTable, .default):   return .system(.default)
-        default:                          return nil
-        }
-    }
-
     /// Persist to both the app and the App Group so widgets/extensions can follow along.
     func persist(to standard: UserDefaults = .standard,
                  group: UserDefaults? = UserDefaults(suiteName: StockedDesignVariant.appGroupSuite)) {
         standard.set(Self.current.rawValue, forKey: Self.defaultsKey)
         group?.set(Self.current.rawValue, forKey: Self.defaultsKey)
     }
-}
-
-nonisolated enum StockedVariantTypeface: Equatable, Sendable {
-    case system(Font.Design)
-    case custom(String)
 }
 
 nonisolated struct StockedVariantGeometry: Equatable, Sendable {

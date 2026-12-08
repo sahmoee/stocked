@@ -237,9 +237,7 @@ class AppSession {
     var appTheme: AppTheme {
         didSet { UserDefaults.standard.set(appTheme.rawValue, forKey: DBKey.appTheme.rawValue) }
     }
-    var appFont: AppFont {
-        didSet { UserDefaults.standard.set(appFont.rawValue, forKey: DBKey.appFont.rawValue) }
-    }
+    let appFont: AppFont = .system
 
     // Measurement system for recipe display + conversion (US ⇄ Metric). Read by CookingFlow
     // and the Drawer settings; persisted like the other single-choice preferences.
@@ -302,7 +300,8 @@ class AppSession {
     // Apply a restored preferences payload. Each didSet persists to UserDefaults.
     func applyPreferences(_ p: KitchenPreferences) {
         if let t = AppTheme(rawValue: p.appTheme) { appTheme = t }
-        if let f = AppFont(rawValue: p.appFont) { appFont = f }
+        // Older backups may carry a retired font; keep the transfer field, not the selection.
+        AppFont.persistSystem(in: .standard)
         isDarkMode = p.isDarkMode
         if let saved = p.lightTheme { lightTheme = StockedLightTheme(rawValue: saved) ?? .pastel }
         // Older backups have no design; keep the current selection. Unknown values fall back.
@@ -416,8 +415,7 @@ class AppSession {
         self.lastCookDate             = ud.object(forKey: DBKey.lastCookDate.rawValue) as? Date
         // appTheme is always .custom — all colors come from the 6 channel vars
         self.appTheme                 = .custom
-        let savedFont                 = ud.string(forKey: DBKey.appFont.rawValue) ?? ""
-        self.appFont                  = AppFont(rawValue: savedFont) ?? .serif
+        AppFont.persistSystem(in: ud)
         self.unitSystem               = UnitSystem(rawValue: ud.string(forKey: DBKey.unitSystem.rawValue) ?? "") ?? .us
 
         if let bgData = ud.data(forKey: "appBackground"),
@@ -578,7 +576,7 @@ class AppSession {
             longestStreak        = 0
             lastCookDate         = nil
             appTheme             = .tan
-            appFont              = .serif
+            AppFont.persistSystem(in: .standard)
             unitSystem           = .us
             appBackground        = .defaultTan
             notificationsEnabled = true

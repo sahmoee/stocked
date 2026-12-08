@@ -31,8 +31,7 @@ struct StockedThemeEnvironmentModifier: ViewModifier {
 
     @ViewBuilder
     func body(content: Content) -> some View {
-        let _ = session.appFont // Register live preference changes without overriding display roles.
-        let _ = session.designVariant // Variant typography/geometry are read by the shared constructors.
+        let _ = session.designVariant // Variant geometry are read by the shared constructors.
         let themed = content
             .listStyle(.insetGrouped)
             .formStyle(.grouped)

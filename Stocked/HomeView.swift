@@ -1388,14 +1388,14 @@ struct HomeView: View {
     private var widgetGallerySheet: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 14) {
+                LazyVStack(alignment: .leading, spacing: 0) {
                     Toggle(isOn: $smartWidgetSuggestions) {
                         Label("Suggest widgets from my kitchen", systemImage: "sparkles")
                             .scaledFont(14, weight: .semibold)
                     }
-                    .tint(Color.stockedGold)
-                    .padding(14)
-                    .stockedPastelCard(radius: StockedUI.cornerRadiusLg)
+                    .foregroundStyle(session.themeTextColor)
+                    .tint(session.themeContrastAccent)
+                    .padding(.vertical, 10)
                     .onChange(of: smartWidgetSuggestions) { _, value in
                         UserDefaults.standard.set(value, forKey: "stocked.smartWidgetSuggestions_v1")
                     }
@@ -1403,68 +1403,81 @@ struct HomeView: View {
                         Text("Every widget is already on your Home screen.")
                             .scaledFont(14)
                             .foregroundStyle(session.themeSecondaryText)
-                            .padding(.top, 40)
+                            .padding(.vertical, 16)
                     } else {
                         ForEach(galleryWidgets, id: \.self) { widget in
+                            Divider()
                             Button {
                                 addWidget(widget)
                             } label: {
-                                HStack(spacing: 14) {
-                                    StockedKitchenArtwork(asset: widget.illustrationAsset)
-                                        .frame(width: 52, height: 48)
-                                        .accessibilityHidden(true)
+                                HStack(spacing: 10) {
+                                    if !dynamicTypeSize.isAccessibilitySize {
+                                        StockedKitchenArtwork(asset: widget.illustrationAsset)
+                                            .frame(width: 40, height: 40)
+                                            .accessibilityHidden(true)
+                                    }
                                     VStack(alignment: .leading, spacing: 3) {
-                                        HStack {
-                                            Text(widget.title)
-                                                .scaledFont(16, weight: .bold, design: .serif)
-                                                .foregroundStyle(session.themeTextColor)
-                                            if smartWidgetSuggestions && recommendedWidgets.contains(widget) {
-                                                Text("Suggested")
-                                                    .scaledFont(10, weight: .bold)
-                                                    .foregroundStyle(Color.stockedAccentInk)
-                                            }
+                                        Text(widget.title)
+                                            .scaledFont(16, weight: .bold, design: .serif)
+                                            .foregroundStyle(session.themeTextColor)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                        if smartWidgetSuggestions && recommendedWidgets.contains(widget) {
+                                            Text("Suggested")
+                                                .scaledFont(11, weight: .semibold)
+                                                .foregroundStyle(session.themeContrastAccent)
                                         }
                                         Text(widget.blurb)
                                             .scaledFont(12.5)
                                             .foregroundStyle(session.themeSecondaryText)
                                             .multilineTextAlignment(.leading)
-                                        HStack(spacing: 6) {
+                                            .fixedSize(horizontal: false, vertical: true)
+                                        StockedFlowLayout(spacing: 6, lineSpacing: 4) {
                                             ForEach(widget.allowedGridFootprints, id: \.self) { size in
                                                 Text(size.storageValue)
                                                     .scaledFont(10, weight: .semibold)
                                                     .padding(.horizontal, 7).padding(.vertical, 3)
-                                                    .background(Color.stockedGold.opacity(0.12))
+                                                    .foregroundStyle(session.themeTextColor)
+                                                    .background(session.themeTextColor.opacity(0.07))
                                                     .clipShape(Capsule())
                                             }
                                             Text(widget.densityPreview)
                                                 .scaledFont(10)
                                                 .foregroundStyle(session.themeSecondaryText)
+                                                .fixedSize(horizontal: false, vertical: true)
                                         }
                                     }
-                                    Spacer()
-                                    Image(systemName: "plus.circle.fill")
-                                        .scaledFont(22)
-                                        .foregroundStyle(Color.stockedAccentInk)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                                    Image(systemName: "plus.circle")
+                                        .scaledFont(20)
+                                        .foregroundStyle(session.themeContrastAccent)
+                                        .accessibilityHidden(true)
                                 }
-                                .padding(16)
-                                .stockedPastelCard(radius: StockedUI.cornerRadiusLg)
+                                .frame(minHeight: 44)
+                                .padding(.vertical, 8)
+                                .contentShape(Rectangle())
                             }
+                            .accessibilityHint("Adds this widget to Home")
                             .buttonStyle(.plain)
                         }
                     }
                 }
-                .padding(20)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .frame(maxWidth: layoutMetrics.readableContentWidth)
+                .frame(maxWidth: .infinity)
             }
-            .background(session.themeBgColor.ignoresSafeArea())
+            .background(session.themeCardColor.ignoresSafeArea())
             .navigationTitle("Add Widgets")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { activeHomeSheet = nil }
-                        .foregroundStyle(Color.stockedAccentInk)
+                        .foregroundStyle(session.themeContrastAccent)
                 }
             }
         }
+        .presentationBackground(session.themeCardColor)
         .environment(session)
     }
 

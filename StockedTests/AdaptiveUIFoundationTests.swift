@@ -121,27 +121,21 @@ final class AdaptiveUIFoundationTests: XCTestCase {
         }
     }
 
-    func testEveryAppFontUsesTheSharedTypographyMapping() {
-        let expectedDesigns: [AppFont: Font.Design] = [
-            .serif: .serif,
-            .rounded: .rounded,
-            .mono: .monospaced,
-            .system: .default
-        ]
+    func testSystemIsTheOnlyFontAndReplacesStoredLegacyValues() throws {
+        XCTAssertEqual(AppFont.allCases, [.system])
+        let name = "StockedFontTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let fontKey = DBKey.appFont.rawValue
+        let textSizeKey = StockedType.appTextSizePreferenceKey
+        defaults.set(AppTextSize.large.rawValue, forKey: textSizeKey)
 
-        for appFont in AppFont.allCases {
-            XCTAssertEqual(
-                StockedType.appFontSelection(for: appFont.rawValue).rawValue,
-                appFont.rawValue
-            )
-            guard let expectedDesign = expectedDesigns[appFont] else {
-                XCTFail("Missing typography mapping for \(appFont.rawValue)")
-                continue
-            }
-            XCTAssertEqual(appFont.design, expectedDesign)
+        for previous in [nil, "Serif", "Rounded", "Monospace", "System", "Unknown"] as [String?] {
+            defaults.set(previous, forKey: fontKey)
+            AppFont.persistSystem(in: defaults)
+            XCTAssertEqual(defaults.string(forKey: fontKey), "System")
+            XCTAssertEqual(defaults.string(forKey: textSizeKey), AppTextSize.large.rawValue)
         }
-        XCTAssertEqual(StockedType.appFontSelection(for: "Unknown").rawValue,
-                       AppFont.serif.rawValue)
     }
 
     func testNarrowContainersUseCompactPaddingAndSingleColumn() {

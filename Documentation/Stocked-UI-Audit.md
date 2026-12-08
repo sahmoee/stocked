@@ -37,3 +37,11 @@ attach a real household, or test destructive confirmation buttons on real data.
 
 Record each row as passed, reproduced, or not tested; counting rendered views
 or checked source call sites is not evidence that every control works.
+
+## Screenshot pass after build 463
+Six distinct screens were reviewed; Import from URL and Quick Update each appeared twice.
+Use a compact Settings sheet, one small accessible Close action, and System as the only font.
+Check Add Item and URL Import fields for inherited/double field styling and minimum tap targets.
+Review Quick Update, Add Widgets, and Kitchen Toolbox for themed backgrounds, compact readable rows,
+unclipped large text, and preserved actions. Verify the Settings sheet leaves the source visible;
+opening/dismissing by itself does not prove the sheet geometry.

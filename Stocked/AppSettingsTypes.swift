@@ -21,18 +21,15 @@ enum AppTheme: String, Codable, CaseIterable {
     case custom = "Custom"
 }
 
-enum AppFont: String, Codable, CaseIterable {
-    case serif   = "Serif"
-    case rounded = "Rounded"
-    case mono    = "Monospace"
-    case system  = "System"
+enum AppFont: String, CaseIterable {
+    case system = "System"
 
-    var design: Font.Design {
-        switch self {
-        case .serif:   return .serif
-        case .rounded: return .rounded
-        case .mono:    return .monospaced
-        case .system:  return .default
+    // Keep writing the compatible value for older clients without reading their
+    // retired typeface preferences back into the UI.
+    static func persistSystem(in defaults: UserDefaults) {
+        let key = DBKey.appFont.rawValue
+        if defaults.string(forKey: key) != system.rawValue {
+            defaults.set(system.rawValue, forKey: key)
         }
     }
 }

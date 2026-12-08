@@ -45,11 +45,6 @@ struct PreferencesSectionView: View {
                         .fixedSize(horizontal: false, vertical: true)
 
                     DisclosureGroup("Text & Typography", isExpanded: $showsTextOptions) {
-                        segmentedRow(dark: dark, icon: "textformat", title: "App Font", selection: Binding(
-                            get: { session.appFont },
-                            set: { session.appFont = $0 }
-                        ), options: AppFont.allCases) { $0.rawValue }
-
                         appTextSizeControl(dark: dark, selection: $appTextSize)
 
                         RecipeTextSizeControl()

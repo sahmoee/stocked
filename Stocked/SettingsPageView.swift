@@ -3,6 +3,19 @@
 import SwiftUI
 import UIKit
 
+/// A finite-height sheet instead of a cover, including in compact-height windows.
+struct StockedSettingsSheet: View {
+    @Environment(AppSession.self) private var session
+
+    var body: some View {
+        NavigationStack { SettingsPageView() }
+            .presentationDetents([.fraction(0.80)])
+            .presentationDragIndicator(.visible)
+            .presentationCompactAdaptation(.none)
+            .presentationBackground(session.themeCardColor)
+    }
+}
+
 struct SettingsPageView: View {
     @Environment(AppSession.self) private var session
     @Environment(\.dismiss) private var dismiss
@@ -36,12 +49,12 @@ struct SettingsPageView: View {
     @State private var showLogoutConfirm = false
 
     var body: some View {
-        ZStack {
-            session.themeCardColor.ignoresSafeArea()
+        VStack(spacing: 0) {
+            sheetHeader
             ScrollView(showsIndicators: false) {
                 VStack(spacing: 3) {
                     profileCard
-                    sectionHeading("MAKE IT YOURS", detail: "A kitchen that feels like you.")
+                    sectionHeading("MAKE IT YOURS")
                     accordion(.appearance, icon: "paintpalette.fill", tint: session.accentColor,
                               title: "Appearance", subtitle: "Theme, app icon & optional text settings") {
                         preferencesContent(.appearance)
@@ -50,7 +63,7 @@ struct SettingsPageView: View {
                               title: "Touch & Feedback", subtitle: "Haptics and interaction") {
                         preferencesContent(.interaction)
                     }
-                    sectionHeading("YOUR KITCHEN", detail: "Small defaults. Smoother everyday cooking.")
+                    sectionHeading("YOUR KITCHEN")
                     accordion(.cooking, icon: "fork.knife", tint: Color.stockedGreen,
                               title: "Cooking & Diet", subtitle: "Servings, measurements & dietary profile") {
                         preferencesContent(.cooking)
@@ -63,7 +76,7 @@ struct SettingsPageView: View {
                               title: "Notifications", subtitle: "Reminders and the Daily Brief") {
                         notificationsContent
                     }
-                    sectionHeading("KEEP IT CONNECTED", detail: "Your people, your kitchen, safely together.")
+                    sectionHeading("KEEP IT CONNECTED")
                     settingsSectionRow(icon: "person.2.fill", tint: Color.stockedInfo,
                                        title: "Household",
                                        subtitle: session.householdCode.isEmpty ? "Share your pantry with family" : "Sharing · Code \(session.householdCode)") {
@@ -84,7 +97,7 @@ struct SettingsPageView: View {
                               title: "Data & Storage", subtitle: "Backups, transfer, and erasing") {
                         dataStorageContent
                     }
-                    sectionHeading("HELP & MORE", detail: "A little guidance when you need it.")
+                    sectionHeading("HELP & MORE")
                     accordion(.help, icon: "questionmark.circle.fill", tint: session.accentColor,
                               title: "Help & Support", subtitle: "Guides and getting unstuck") {
                         helpContent
@@ -101,7 +114,7 @@ struct SettingsPageView: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
 
-                    sectionHeading("ACCOUNT", detail: "Manage your access and account data.")
+                    sectionHeading("ACCOUNT")
                     accordion(.account, icon: "person.crop.circle", tint: Color.stockedGreen,
                               title: "Account", subtitle: accountSubtitle) {
                         accountContent
@@ -111,21 +124,13 @@ struct SettingsPageView: View {
                         .padding(.top, 10)
                 }
                 .frame(maxWidth: 660)
-                .padding(.horizontal, 20).padding(.vertical, 12)
+                .padding(.horizontal, 20).padding(.bottom, 14)
                 .frame(maxWidth: .infinity)
             }
         }
         .stockedPresentationSurface(width: .full, canvasColor: session.themeCardColor)
-        .stockedInlineTitle("Settings")
+        .toolbar(.hidden, for: .navigationBar)
         .qaScreen("Settings")
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button("Done") { dismiss() }
-                    .fontWeight(.semibold)
-                    .foregroundStyle(session.themeTextColor)
-                    .accessibilityIdentifier("settings.done")
-            }
-        }
         .stockedSheet(item: $activeSheet) { sheet in
             switch sheet {
             case .storePopout:   PreferredStorePopout().environment(session)
@@ -170,6 +175,32 @@ struct SettingsPageView: View {
         }
     }
 
+    private var sheetHeader: some View {
+        HStack(spacing: 8) {
+            Color.clear.frame(width: 44, height: 44).accessibilityHidden(true)
+            Text("Settings")
+                .font(.stockedSerif(20, weight: .semibold, relativeTo: .headline))
+                .foregroundStyle(session.themeTextColor)
+                .frame(maxWidth: .infinity)
+                .accessibilityAddTraits(.isHeader)
+            Button { dismiss() } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(session.themeTextColor)
+                    .frame(width: 44, height: 44)
+                    .background(session.themeTextColor.opacity(0.06),
+                                in: Circle().inset(by: 7))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Close Settings")
+            .accessibilityIdentifier("settings.done")
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 9)
+        .padding(.bottom, 3)
+    }
+
     private var profileCard: some View {
         Button { activeSheet = .editProfile } label: {
             let arrangement = dynamicTypeSize.isAccessibilitySize
@@ -183,8 +214,6 @@ struct SettingsPageView: View {
                         .foregroundStyle(session.themeTextColor)
                     Text(accountSubtitle)
                         .scaledFont(12).foregroundStyle(session.themeSecondaryText)
-                    Text("View & edit profile")
-                        .scaledFont(12, weight: .semibold).foregroundStyle(session.themeContrastAccent)
                 }
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.right")
@@ -198,15 +227,12 @@ struct SettingsPageView: View {
         .accessibilityHint("Edit your profile")
     }
 
-    private func sectionHeading(_ title: String, detail: String) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(title).scaledFont(11, weight: .bold).tracking(1.6)
-                .foregroundStyle(session.themeContrastAccent)
-            Text(detail).scaledFont(13).foregroundStyle(session.themeSecondaryText)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.top, 23).padding(.bottom, 5)
-        .accessibilityAddTraits(.isHeader)
+    private func sectionHeading(_ title: String) -> some View {
+        Text(title).scaledFont(11, weight: .bold).tracking(1.6)
+            .foregroundStyle(session.themeContrastAccent)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 14).padding(.bottom, 3)
+            .accessibilityAddTraits(.isHeader)
     }
 
     private var accountSubtitle: String {

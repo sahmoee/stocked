@@ -1339,6 +1339,7 @@ struct ReconcileSheet: View {
 struct QuickUpdateSheet: View {
     @Environment(AppSession.self) var session
     @Environment(\.dismiss) var dismiss
+    @Environment(\.stockedLayout) private var layout
 
     @State private var text = ""
     @State private var parser = InventoryIntentParser()
@@ -1354,82 +1355,49 @@ struct QuickUpdateSheet: View {
         "I used the rest of the lemon pepper",
         "Finished the milk and eggs",
         "Bought tofu, rice, and oat milk",
-        "Down to about half the rice",
-        "Clear all my inventory"
+        "Down to about half the rice"
     ]
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    Text("Tell me what you bought, used, or ran out of — in your own words. I'll suggest the changes and you confirm them.")
-                        .scaledFont(14).foregroundStyle(session.themeTextColor.opacity(0.7))
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Tell Stocked what you bought, used, or ran out of. Review the suggestions before applying them.")
+                        .font(.stockedBody)
+                        .foregroundStyle(session.themeSecondaryText)
                         .fixedSize(horizontal: false, vertical: true)
 
-                    // Input
-                    ZStack(alignment: .topLeading) {
-                        if text.isEmpty {
-                            Text("e.g. \"I finished the milk and used half the rice\"")
-                                .stockedTextEditorPlaceholder()
-                        }
-                        TextEditor(text: $text)
-                            .stockedTextEditorContent(minimumHeight: 110)
-                            .focused($focused)
-                    }
-                    .stockedInputSurface()
+                    updateField
 
                     if let err = parser.lastError {
-                        Text(err).scaledFont(13).foregroundStyle(Color.stockedErrorInk)
+                        Text(err).font(.stockedBody).foregroundStyle(Color.stockedErrorInk)
                     }
                     if noChangesNote {
-                        Text("I couldn't find anything to change from that. Try naming specific items.")
-                            .scaledFont(13).foregroundStyle(session.themeTextColor.opacity(0.7))
+                        Text("No changes found. Try naming specific items.")
+                            .font(.stockedBody).foregroundStyle(session.themeSecondaryText)
                     }
 
-                    // Examples
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("TRY").scaledFont(10, weight: .bold).tracking(1)
-                            .foregroundStyle(session.themeTextColor.opacity(0.7))
-                        ForEach(examples, id: \.self) { ex in
-                            Button { text = ex; focused = false } label: {
-                                HStack(spacing: 8) {
-                                    Image(systemName: "quote.bubble").scaledFont(12)
-                                    Text(ex).scaledFont(13)
-                                    Spacer()
-                                }
-                                .foregroundStyle(session.themeTextColor.opacity(0.7))
-                                .padding(.horizontal, 12).padding(.vertical, 9)
-                                .background(session.themeTextColor.opacity(0.05))
-                                .clipShape(Capsule())
-                            }.buttonStyle(.plain)
+                    Button { Task { await runParse() } } label: {
+                        HStack {
+                            if parser.isParsing { ProgressView().tint(Color.stockedWhite) }
+                            Text(parser.isParsing ? "Reading…" : "Review Changes")
                         }
                     }
+                    .stockedPrimary()
+                    .disabled(parser.isParsing || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                    exampleRows
                 }
                 .padding(20)
             }
-            .background(session.themeBgColor.ignoresSafeArea())
+            .scrollDismissesKeyboard(.interactively)
+            .background(session.themeCardColor.ignoresSafeArea())
             .navigationTitle("Quick Update")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("Cancel") { dismiss() }.foregroundStyle(session.themeTextColor.opacity(0.7))
+                    Button("Cancel") { dismiss() }.foregroundStyle(session.accentColor)
                 }
-            }
-            .safeAreaInset(edge: .bottom) {
-                Button { Task { await runParse() } } label: {
-                    HStack {
-                        if parser.isParsing { ProgressView().tint(.white) }
-                        Text(parser.isParsing ? "Reading…" : "Review changes")
-                            .scaledFont(16, weight: .semibold)
-                    }
-                    .foregroundStyle(Color.stockedWhite)
-                    .frame(maxWidth: .infinity).padding(.vertical, 15)
-                    .background(text.trimmingCharacters(in: .whitespaces).isEmpty ? Color.gray.opacity(0.5) : session.themeButtonColor)
-                    .clipShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .disabled(parser.isParsing || text.trimmingCharacters(in: .whitespaces).isEmpty)
-                .padding(.horizontal, 20).padding(.bottom, 12)
             }
             .stockedSheet(item: $reviewPayload) { payload in
                 ReconcileSheet(
@@ -1441,6 +1409,69 @@ struct QuickUpdateSheet: View {
                 ).environment(session)
             }
         }
+        .stockedPresentationSurface(canvasColor: session.themeCardColor)
+        .presentationBackground(session.themeCardColor)
+    }
+
+    private var updateField: some View {
+        let border = RoundedRectangle(cornerRadius: layout.controlCornerRadius, style: .continuous)
+        return TextField(
+            "Inventory update",
+            text: $text,
+            prompt: Text("I finished the milk and used half the rice").foregroundColor(session.themeSecondaryText),
+            axis: .vertical
+        )
+        .textFieldStyle(.plain)
+        .lineLimit(2...4)
+        .font(.stockedBody)
+        .foregroundStyle(session.themeTextColor)
+        .tint(session.accentColor)
+        .focused($focused)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, layout.controlHorizontalPadding)
+        .padding(.vertical, 10)
+        .frame(minHeight: layout.minimumControlHeight)
+        .background(session.themeCardColor, in: border)
+        .overlay {
+            border.strokeBorder(focused ? session.themeContrastAccent : session.themeTextColor.opacity(0.18))
+                .allowsHitTesting(false)
+        }
+    }
+
+    private var exampleRows: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Examples")
+                .font(.stockedBodyBold)
+                .foregroundStyle(session.themeTextColor)
+                .accessibilityAddTraits(.isHeader)
+                .padding(.bottom, 4)
+
+            ForEach(examples, id: \.self) { example in
+                Divider().overlay(session.themeTextColor.opacity(0.12))
+                Button {
+                    text = example
+                    focused = false
+                } label: {
+                    HStack(spacing: 8) {
+                        Text(example)
+                            .font(.stockedBody)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 8)
+                        Image(systemName: "arrow.up.left")
+                            .font(.caption)
+                            .foregroundStyle(session.themeSecondaryText)
+                            .accessibilityHidden(true)
+                    }
+                    .foregroundStyle(session.themeTextColor)
+                    .padding(.vertical, 4)
+                    .frame(minHeight: layout.minimumControlHeight)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Fills the update field")
+            }
+        }
+        .padding(.top, 8)
     }
 
     private func runParse() async {

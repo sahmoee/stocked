@@ -234,6 +234,8 @@ struct KitchenToolboxView: View {
     @Environment(AppSession.self) private var session
     @Environment(\.dismiss) private var dismiss
     @Environment(\.stockedLayout) private var layoutMetrics
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.colorSchemeContrast) private var contrast
     @State private var search = ""
     /// Improvement #4 — usage-based ranking, pinning, and a Recent row.
     private let usage = ToolboxUsageStore.shared
@@ -293,18 +295,20 @@ struct KitchenToolboxView: View {
                     toolGrid(group.tools)
                 }
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 12)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
             .frame(maxWidth: layoutMetrics.readableContentWidth, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
-        .stockedScreen()
+        .stockedScreen(fillBackground: false)
+        .background(session.themeCardColor.ignoresSafeArea())
+        .presentationBackground(session.themeCardColor)
         .stockedInlineTitle("Kitchen Toolbox")
         .scrollDismissesKeyboard(.interactively)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button("Done") { dismiss() }
-                    .foregroundStyle(session.accentColor)
+                    .foregroundStyle(session.themeContrastAccent)
             }
         }
         .navigationDestination(for: ToolboxTool.self) { tool in
@@ -315,38 +319,49 @@ struct KitchenToolboxView: View {
     /// One grid, used by both the quick-access rows and the category sections.
     @ViewBuilder
     private func toolGrid(_ tools: [ToolboxTool]) -> some View {
-        StockedEqualHeightGrid(items: tools, columns: layoutMetrics.contentWidth < 360 ? 1 : (layoutMetrics.contentWidth >= 700 ? 3 : 2), spacing: 12) { tool in
-                ZStack(alignment: .topTrailing) {
-                    NavigationLink(value: tool) {
-                        ToolboxTile(tool: tool, isFavorite: usage.isFavorite(tool))
-                    }
-                    .buttonStyle(PressableStyle(scale: 0.98))
-                    .simultaneousGesture(TapGesture().onEnded {
-                        HapticManager.light()
-                        usage.recordOpen(tool)
-                    })
-                    .contextMenu {
-                        Button {
-                            usage.toggleFavorite(tool)
-                        } label: {
-                            Label(usage.isFavorite(tool) ? "Unpin" : "Pin to top",
-                                  systemImage: usage.isFavorite(tool) ? "pin.slash" : "pin")
-                        }
-                    }
+        let columns = dynamicTypeSize.isAccessibilitySize || layoutMetrics.contentWidth < 620 ? 1 : 2
+        StockedEqualHeightGrid(items: tools, columns: columns, spacing: 6) { tool in
+            let isPinned = usage.isFavorite(tool)
+            HStack(spacing: 0) {
+                NavigationLink(value: tool) {
+                    ToolboxTile(tool: tool, isFavorite: isPinned)
+                }
+                .buttonStyle(PressableStyle(scale: 0.98))
+                .simultaneousGesture(TapGesture().onEnded {
+                    HapticManager.light()
+                    usage.recordOpen(tool)
+                })
+                .contextMenu {
                     Button {
                         usage.toggleFavorite(tool)
                     } label: {
-                        Image(systemName: usage.isFavorite(tool) ? "pin.fill" : "pin")
-                            .font(.stocked(.subheadline))
-                            .foregroundStyle(session.accentColor)
-                            .frame(minWidth: 44, minHeight: 44)
-                            .contentShape(Rectangle())
+                        Label(isPinned ? "Unpin" : "Pin to top",
+                              systemImage: isPinned ? "pin.slash" : "pin")
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("\(usage.isFavorite(tool) ? "Unpin" : "Pin") \(tool.title)")
-                    .accessibilityValue(usage.isFavorite(tool) ? "Pinned" : "Not pinned")
-                    .padding(6)
                 }
+
+                Button {
+                    usage.toggleFavorite(tool)
+                } label: {
+                    Image(systemName: isPinned ? "pin.fill" : "pin")
+                        .font(.stocked(.subheadline))
+                        .foregroundStyle(isPinned ? session.themeContrastAccent : session.themeSecondaryText)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(isPinned ? "Unpin" : "Pin") \(tool.title)")
+                .accessibilityValue(isPinned ? "Pinned" : "Not pinned")
+            }
+            .background(session.themeTextColor.opacity(session.isDarkMode ? 0.06 : 0.035),
+                        in: RoundedRectangle(cornerRadius: StockedUI.cornerRadiusSm))
+            .overlay {
+                if contrast == .increased {
+                    RoundedRectangle(cornerRadius: StockedUI.cornerRadiusSm)
+                        .strokeBorder(session.themeTextColor.opacity(0.65), lineWidth: 1)
+                        .allowsHitTesting(false)
+                }
+            }
         }
     }
 
@@ -408,41 +423,35 @@ struct KitchenToolboxView: View {
 
 private struct ToolboxTile: View {
     @Environment(AppSession.self) private var session
-    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let tool: ToolboxTool
     var isFavorite: Bool = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .top, spacing: 0) {
+        HStack(spacing: 10) {
+            if !dynamicTypeSize.isAccessibilitySize {
                 Image(systemName: tool.icon)
-                    .scaledFont(20, weight: .medium)
-                    .foregroundStyle(session.accentColor)
-                    .frame(width: 34, height: 34)
-                    .background(Circle().fill(session.accentColor.opacity(session.isDarkMode ? 0.16 : 0.12)))
-                Spacer(minLength: 0)
-                // Space for the separate, accessible pin control; never overlap the title.
-                Color.clear.frame(width: 44, height: 34).accessibilityHidden(true)
+                    .scaledFont(17, weight: .medium)
+                    .foregroundStyle(session.themeContrastAccent)
+                    .frame(width: 28)
+                    .accessibilityHidden(true)
             }
-            Text(tool.title)
-                .font(.stocked(.headline))
-                .foregroundStyle(session.themeTextColor)
-                .fixedSize(horizontal: false, vertical: true)
 
-            Text(tool.subtitle)
-                .font(.stocked(.subheadline))
-                .foregroundStyle(session.themeSecondaryText)
-                .fixedSize(horizontal: false, vertical: true)
-                .multilineTextAlignment(.leading)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(tool.title)
+                    .font(.stocked(.headline))
+                    .foregroundStyle(session.themeTextColor)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(tool.subtitle)
+                    .font(.stocked(.subheadline))
+                    .foregroundStyle(session.themeSecondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .multilineTextAlignment(.leading)
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(session.themeCardColor)
-        )
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
-            .stroke(session.themeTextColor.opacity(contrast == .increased ? 0.65 : 0.1), lineWidth: contrast == .increased ? 2 : 1))
+        .padding(.leading, 10)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(tool.title)

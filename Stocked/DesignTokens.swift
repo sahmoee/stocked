@@ -307,13 +307,6 @@ extension Font {
 enum StockedType {
     static let appTextSizePreferenceKey = "stocked.appTextSize"
 
-    /// Resolve the one app-wide type family. Keeping this pure overload makes the preference
-    /// mapping directly testable; the nil form reads the existing AppSession persistence key.
-    static func appFontSelection(for rawValue: String? = nil) -> AppFont {
-        let selected = rawValue ?? UserDefaults.standard.string(forKey: DBKey.appFont.rawValue)
-        return AppFont(rawValue: selected ?? AppFont.serif.rawValue) ?? .serif
-    }
-
     static func appTextScale(for rawValue: String? = nil) -> CGFloat {
         let selected = rawValue ?? UserDefaults.standard.string(forKey: appTextSizePreferenceKey)
         return (AppTextSize(rawValue: selected ?? AppTextSize.standard.rawValue) ?? .standard).multiplier
@@ -325,47 +318,8 @@ enum StockedType {
         design: Font.Design = .default,
         relativeTo style: Font.TextStyle? = nil
     ) -> Font {
-        // The standard editorial theme pairs serif headings with clean sans body copy.
-        // Explicit Rounded/Monospace/System preferences still apply throughout the app.
-        let selection = appFontSelection()
-        // A design variant restyles only the default editorial pairing. Explicit App Font
-        // choices (Rounded, Monospace, System) keep applying everywhere.
-        if selection == .serif,
-           let face = StockedDesignVariant.active.typeface(for: design) {
-            return variantFont(face, size: scaled(size, relativeTo: style), weight: weight)
-        }
-        return .system(size: scaled(size, relativeTo: style), weight: weight,
-                       design: selection == .serif ? design : selection.design)
-    }
-
-    /// `size` is already Dynamic Type/app-text scaled, so custom faces use a fixed size.
-    static func variantFont(_ face: StockedVariantTypeface, size: CGFloat, weight: Font.Weight) -> Font {
-        switch face {
-        case .system(let design): return .system(size: size, weight: weight, design: design)
-        case .custom(let name):
-            if let face = weightedCustomFace(name, weight: weight) {
-                return .custom(face, fixedSize: size)
-            }
-            return .custom(name, fixedSize: size).weight(weight)
-        }
-    }
-
-    /// Use installed named faces rather than depending on synthetic custom-font weights.
-    static func weightedCustomFace(_ name: String, weight: Font.Weight) -> String? {
-        if name == "AvenirNext-Regular" {
-            switch weight {
-            case .ultraLight, .thin, .light: return "AvenirNext-UltraLight"
-            case .medium: return "AvenirNext-Medium"
-            case .semibold: return "AvenirNext-DemiBold"
-            case .bold: return "AvenirNext-Bold"
-            case .heavy, .black: return "AvenirNext-Heavy"
-            default: return "AvenirNext-Regular"
-            }
-        }
-        if name == "Georgia" {
-            return [.semibold, .bold, .heavy, .black].contains(weight) ? "Georgia-Bold" : "Georgia"
-        }
-        return nil
+        // Preserve authored roles and Dynamic Type without selectable or named faces.
+        .system(size: scaled(size, relativeTo: style), weight: weight, design: design)
     }
 
     static func scaled(_ size: CGFloat, relativeTo style: Font.TextStyle? = nil) -> CGFloat {

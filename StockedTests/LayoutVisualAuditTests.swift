@@ -150,7 +150,7 @@ final class LayoutVisualAuditTests: XCTestCase {
         #endif
     }
 
-    /// Settings visual coverage uses the same adaptive page as the phone cover and tablet sheet.
+    /// Settings visual coverage uses the same adaptive content as the compact sheet.
     /// This does not replace interaction testing of presentation and nested sheets.
     func testCaptureSettingsAtStandardAndLargestAccessibilitySize() async throws {
         #if !targetEnvironment(simulator)
@@ -177,6 +177,50 @@ final class LayoutVisualAuditTests: XCTestCase {
             try await capture(name, session: session, typeSize: size, scroll: true,
                               requireRenderedBody: true,
                               view: AnyView(NavigationStack { SettingsPageView() }))
+        }
+        #endif
+    }
+
+    func testSettingsPresentsWithoutCoveringTheSourceScreen() async throws {
+        #if !targetEnvironment(simulator)
+        throw XCTSkip("Use a disposable simulator.")
+        #else
+        let session = AppSession()
+        guard session.accountType == .guest, session.appleUserID.isEmpty,
+              session.householdCode.isEmpty else {
+            throw XCTSkip("Use an unsigned-in simulator without a linked household.")
+        }
+        let source = Text("Stocked source screen")
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(session.themeBgColor.ignoresSafeArea())
+            .sheet(isPresented: .constant(true)) { StockedSettingsSheet() }
+        try await capture("settings-partial-sheet", session: session, typeSize: .large,
+                          requireRenderedBody: true, expectPartialSheet: true, view: AnyView(source))
+        #endif
+    }
+
+    func testPhotographedStockedFormsRenderOnCompactAndLargeType() async throws {
+        #if !targetEnvironment(simulator)
+        throw XCTSkip("Use a disposable simulator.")
+        #else
+        let session = AppSession()
+        guard session.accountType == .guest, session.appleUserID.isEmpty,
+              session.householdCode.isEmpty else {
+            throw XCTSkip("Use an unsigned-in simulator without a linked household.")
+        }
+        let previous = session.isDarkMode
+        defer { session.isDarkMode = previous }
+        for (name, dark, size) in [("light", false, DynamicTypeSize.large),
+                                   ("dark-ax5", true, .accessibility5)] {
+            session.isDarkMode = dark
+            try await capture("photo-add-item-\(name)", session: session, typeSize: size,
+                              requireRenderedBody: true, view: AnyView(AddItemSheet(defaultZone: "Pantry")))
+            try await capture("photo-quick-update-\(name)", session: session, typeSize: size,
+                              requireRenderedBody: true, view: AnyView(QuickUpdateSheet()))
+            try await capture("photo-import-url-\(name)", session: session, typeSize: size,
+                              requireRenderedBody: true, view: AnyView(RecipeURLImportSheet { _, _ in }))
+            try await capture("photo-toolbox-\(name)", session: session, typeSize: size,
+                              requireRenderedBody: true, view: AnyView(NavigationStack { KitchenToolboxView() }))
         }
         #endif
     }
@@ -348,7 +392,7 @@ final class LayoutVisualAuditTests: XCTestCase {
     private func capture(_ name: String, session: AppSession, typeSize: DynamicTypeSize,
                          selectedTab: StockedTab? = nil, scroll: Bool = false,
                          expectedSheetRGB: [UInt8]? = nil, requireRenderedBody: Bool = false,
-                         view: AnyView) async throws {
+                         expectPartialSheet: Bool = false, view: AnyView) async throws {
         guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else {
             XCTFail("A simulator window scene is required for actual-width screenshots")
             return
@@ -384,6 +428,15 @@ final class LayoutVisualAuditTests: XCTestCase {
         hosting.view.layoutIfNeeded()
         if expectedSheetRGB != nil {
             XCTAssertNotNil(hosting.presentedViewController, "Expected a native sheet presentation")
+        }
+        if expectPartialSheet {
+            let controller = try XCTUnwrap(hosting.presentedViewController?.presentationController)
+            let frame = controller.frameOfPresentedViewInContainerView
+            let bounds = try XCTUnwrap(controller.containerView?.bounds)
+            XCTAssertGreaterThan(frame.width, 200, "Settings must have rendered")
+            XCTAssertGreaterThan(frame.height, 200, "Settings must have rendered")
+            XCTAssertTrue(frame.height + 20 < bounds.height || frame.width + 20 < bounds.width,
+                          "The Settings sheet must leave the source screen visible")
         }
         try attach(name, window: window, expectedSheetRGB: expectedSheetRGB,
                    requireRenderedBody: requireRenderedBody)

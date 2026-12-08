@@ -273,8 +273,8 @@ struct SidebarContent: View {
         .navigationBarTitleDisplayMode(.large)
         .scrollContentBackground(.hidden)
         .background(session.themeBgColor)
-        .stockedSheet(isPresented: $showSettingsPage) {
-            NavigationStack { SettingsPageView().environment(session) }
+        .sheet(isPresented: $showSettingsPage) {
+            StockedSettingsSheet().environment(session)
         }
     }
 

@@ -665,6 +665,7 @@ struct AddItemSheet: View {
     // the system dismiss is a no-op. Prefer the overlay's close (same fix as the scanners).
     @Environment(\.stockedDismiss) var stockedDismiss
     @Environment(\.stockedMotion) private var motion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     private func close() { if let stockedDismiss { stockedDismiss() } else { dismiss() } }
 
     var defaultZone: String = "Fridge"
@@ -755,95 +756,49 @@ struct AddItemSheet: View {
                 Capsule().fill(Color.stockedCharcoal.opacity(0.2))
                     .frame(width: 40, height: 4).padding(.top, 12).padding(.bottom, 4)
 
-                // ── Header ──────────────────────────────────────────────
-                InventoryEditorialHeading(title: "Add to your kitchen", subtitle: "A few details now. An organized kitchen later.", artwork: 4)
-                    .padding(.horizontal, 20)
-                VStack(spacing: 10) {
-                HStack {
+                HStack(spacing: 8) {
                     Text("Add Item")
                         .scaledFont(22, weight: .bold, design: .serif)
                         .foregroundStyle(session.themeTextColor)
-                    Spacer()
+                        .accessibilityAddTraits(.isHeader)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
                     Button {
-                        if !name.isEmpty || InventoryFormPolicy.normalizedBrand(itemBrand) != nil { confirmDiscard = true } else { close() }
+                        if !name.isEmpty || InventoryFormPolicy.normalizedBrand(itemBrand) != nil {
+                            confirmDiscard = true
+                        } else {
+                            close()
+                        }
                     } label: {
                         Image(systemName: "xmark")
                             .scaledFont(16, weight: .semibold)
                             .foregroundStyle(session.themeTextColor)
                             .frame(width: 44, height: 44)
-                    }.buttonStyle(.plain).accessibilityLabel("Close add item")
-                }
-                HStack(spacing: 10) {
-                    Button { activeAddSheet = .scanBarcode } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "barcode.viewfinder").scaledFont(12, weight: .semibold)
-                            Text("Scan")
-                        }
-                        .scaledFont(13, weight: .semibold)
-                        .foregroundStyle(session.themeTextColor)
-                        .padding(.horizontal, 14).padding(.vertical, 11)
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                        .background(session.isDarkMode ? Color.darkSurface : Color.stockedWhite.opacity(0.6))
-                        .clipShape(Capsule())
-                    }.buttonStyle(.plain)
-                    Button { activeAddSheet = .browse } label: {
-                        Text("Browse")
-                            .scaledFont(13, weight: .semibold)
-                            .foregroundStyle(Color.stockedWhite)
-                            .padding(.horizontal, 14).padding(.vertical, 11)
-                            .frame(maxWidth: .infinity, minHeight: 44)
-                            .background(Color.stockedCharcoal)
-                            .clipShape(Capsule())
-                    }.buttonStyle(.plain)
-                }
-                }
-                .padding(.horizontal, 20).padding(.vertical, 12)
-
-                // ── Step indicator ──────────────────────────────────────
-                HStack(spacing: 8) {
-                    ForEach(1...3, id: \.self) { s in
-                        HStack(spacing: 6) {
-                            Circle()
-                                .fill(s <= step ? session.inventoryGold : session.themeTextColor.opacity(0.15))
-                                .frame(width: 22, height: 22)
-                                .overlay(
-                                    Text("\(s)").scaledFont(11, weight: .bold)
-                                        .foregroundStyle(s <= step
-                                            ? (session.isDarkMode ? Color.stockedCharcoal : .stockedWhite)
-                                            : session.themeSecondaryText)
-                                )
-                            if s < 3 {
-                                Rectangle().fill(session.inventoryGold.opacity(s < step ? 0.6 : 0.25))
-                                    .frame(height: 1).frame(maxWidth: 40)
-                            }
-                        }
+                            .contentShape(Rectangle())
                     }
-                    Spacer()
-                    Text(stepLabel).scaledFont(12).foregroundStyle(session.themeSecondaryText)
-                        .fixedSize(horizontal: false, vertical: true)
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Close add item")
                 }
-                .padding(.horizontal, 20).padding(.bottom, 16)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Step \(step) of 3. \(stepLabel)")
-
-                Divider()
+                .padding(.horizontal, 20)
 
                 ScrollView(showsIndicators: false) {
-                    VStack(spacing: 20) {
+                    VStack(spacing: 14) {
+                        entryControls
                         switch step {
                         case 1:  stepOneContent
                         case 2:  stepTwoContent
                         default: stepThreeContent
                         }
                     }
-                    .padding(.top, 20).padding(.bottom, 40)
+                    .padding(.top, 6).padding(.bottom, 24)
                 }
             }
             }
         }
         .presentationDetents([.large])
         .presentationDragIndicator(.hidden)
-        .stockedPresentationSurface(width: .form, canvasColor: session.inventoryCanvas)
+        .stockedPresentationSurface(width: .form, canvasColor: session.themeCardColor)
+        .presentationBackground(session.themeCardColor)
         .interactiveDismissDisabled(!name.isEmpty)
         .confirmationDialog("Discard this item?", isPresented: $confirmDiscard, titleVisibility: .visible) {
             Button("Discard draft", role: .destructive) { close() }
@@ -876,9 +831,65 @@ struct AddItemSheet: View {
         .onDisappear { OverlayDismissGuard.shared.interceptor = nil }
     }
 
+    private var entryControls: some View {
+        let actionLayout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 8))
+        return VStack(alignment: .leading, spacing: 10) {
+            actionLayout {
+                entryAction("Scan", icon: "barcode.viewfinder") { activeAddSheet = .scanBarcode }
+                entryAction("Browse", icon: "list.bullet") { activeAddSheet = .browse }
+            }
+            VStack(alignment: .leading, spacing: 5) {
+                Text("Step \(step) of 3 · \(stepLabel)")
+                    .scaledFont(12, weight: .semibold)
+                    .foregroundStyle(session.themeSecondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+                ProgressView(value: Double(step), total: 3)
+                    .tint(session.inventoryGold)
+                    .accessibilityHidden(true)
+            }
+        }
+        .padding(.horizontal, 20)
+    }
+
+    private func entryAction(_ title: LocalizedStringKey, icon: String,
+                             action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: icon)
+                .scaledFont(13, weight: .semibold)
+                .foregroundStyle(session.themeTextColor)
+                .padding(.horizontal, 10).padding(.vertical, 6)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .stockedPastelCard(radius: 12)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func entryField<Content: View>(invalid: Bool = false,
+                                           @ViewBuilder content: () -> Content) -> some View {
+        content()
+            // This sheet owns the field surface; the app-wide style would add a second one.
+            .textFieldStyle(.plain)
+            .scaledFont(16)
+            .foregroundStyle(session.themeTextColor)
+            .tint(session.accentColor)
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .stockedPastelCard(radius: 12)
+            .overlay {
+                if invalid {
+                    RoundedRectangle(cornerRadius: 12)
+                        .strokeBorder(session.themeContrastAccent, lineWidth: 1.5)
+                        .allowsHitTesting(false)
+                }
+            }
+    }
+
     private var stepLabel: String {
         switch step {
-        case 1: return "Required fields"
+        case 1: return "Item details"
         case 2: return "Size details (optional)"
         default: return "Expiration (optional)"
         }
@@ -886,18 +897,18 @@ struct AddItemSheet: View {
 
     // MARK: - Step 1: Basic Info
     private var stepOneContent: some View {
-        VStack(spacing: 20) {
-            // Item name
-            VStack(alignment: .leading, spacing: 10) {
-                Text("ITEM NAME")
-                    .scaledFont(10, weight: .bold).tracking(1)
+        VStack(spacing: 14) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Item name")
+                    .scaledFont(12, weight: .semibold)
                     .foregroundStyle(session.themeSecondaryText)
-                VStack(alignment: .leading, spacing: 0) {
+                    .accessibilityHidden(true)
+                entryField(invalid: showNameError) {
                     FoodPredictiveTextField(
                         placeholder: "Item name",
                         text: $itemName,
                         onCommit: {},
-                    onSelect: { selected in
+                        onSelect: { selected in
                             // Auto-classify zone when user picks a suggestion
                             let suggested = ZoneClassifier.classify(selected).rawValue
                             motion.animate(.selection, intent: .spatial) {
@@ -906,7 +917,6 @@ struct AddItemSheet: View {
                             }
                         }
                     )
-                    .scaledFont(16).foregroundStyle(session.themeTextColor)
                     .onChange(of: itemName) { _, name in
                         synchronizeEntryDefaults()
                         if !name.isEmpty { nameTouched = true }
@@ -920,13 +930,6 @@ struct AddItemSheet: View {
                         }
                     }
                 }
-                .padding(14)
-                .background(session.isDarkMode ? Color.darkSurface : Color.stockedWhite.opacity(0.5))
-                .clipShape(RoundedRectangle(cornerRadius: StockedUI.cornerRadiusMd))
-                .overlay(
-                    RoundedRectangle(cornerRadius: StockedUI.cornerRadiusMd)
-                        .stroke(showNameError ? Color.stockedGold : Color.clear, lineWidth: 1.5)
-                )
                 // Inline validation message — appears only once the user has typed then cleared
                 // it, explaining why Continue is disabled instead of a dead button (#9).
                 if showNameError {
@@ -942,13 +945,24 @@ struct AddItemSheet: View {
             }.padding(.horizontal, 20)
             .animation(StockedMotion.ui(.standard, intent: .opacity), value: showNameError)
 
-            ManualInventoryBrandField(brand: $itemBrand, identifier: "inventory.add.brand")
-                .padding(.horizontal, 20)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Brand (optional)")
+                    .scaledFont(12, weight: .semibold)
+                    .foregroundStyle(session.themeSecondaryText)
+                    .accessibilityHidden(true)
+                entryField {
+                    TextField("Brand name", text: $itemBrand,
+                              prompt: Text("Brand name").foregroundColor(session.themeSecondaryText))
+                        .accessibilityLabel("Brand, optional")
+                        .accessibilityIdentifier("inventory.add.brand")
+                }
+            }
+            .padding(.horizontal, 20)
 
             // Zone tabs
             VStack(alignment: .leading, spacing: 8) {
-                Text("STORED IN")
-                    .scaledFont(10, weight: .bold).tracking(1)
+                Text("Stored in")
+                    .scaledFont(12, weight: .semibold)
                     .foregroundStyle(session.themeSecondaryText)
                 InventoryStoragePicker(selection: $zone) { zoneManuallySelected = true }
             }.padding(.horizontal, 20)

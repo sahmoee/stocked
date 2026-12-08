@@ -119,8 +119,7 @@ struct MainTabView: View {
         // The drawer is an in-tree overlay, not a UIKit presentation that must
         // finish dismissing. Route Settings at the stable root immediately.
         if case .settings = action {
-            if device == .tablet { showSettingsSheet = true }
-            else { showSettingsPage = true }
+            showSettingsSheet = true
             return
         }
         Task { @MainActor in
@@ -168,7 +167,6 @@ struct MainTabView: View {
         var id: Int { rawValue }
     }
     @State private var activeDrawerSheet: DrawerActionSheet? = nil
-    @State private var showSettingsPage = false
     @State private var showSettingsSheet = false
     @State private var showDrawer    = false
     @State private var showBrief     = false
@@ -366,11 +364,8 @@ struct MainTabView: View {
         }
         // Account sheets — presented from the stable root (not from inside the drawer's
         // List), so they open first-tap and the system dismiss() works.
-        .fullScreenCover(isPresented: $showSettingsPage) {
-            NavigationStack { SettingsPageView().environment(session) }
-        }
-        .stockedSheet(isPresented: $showSettingsSheet) {
-            NavigationStack { SettingsPageView().environment(session) }
+        .sheet(isPresented: $showSettingsSheet) {
+            StockedSettingsSheet().environment(session)
         }
         .stockedSheet(item: $activeDrawerSheet) { sheet in
             Group {
