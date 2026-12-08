@@ -58,6 +58,41 @@ final class HarvestCatalogueCompatibilityTests: XCTestCase {
         XCTAssertEqual(repeated.0.first?.entry.id, entry.id)
     }
 
+    @MainActor
+    func testApprovedMacRecipeFlowsFromDurableCatalogueIntoFinderWithoutHousehold() async throws {
+        guard StockedOfflineFixtureMode.enabled else {
+            throw XCTSkip("Use a disposable simulator with STOCKED_OFFLINE_CATALOGUE_TEST=1.")
+        }
+        let preferences = UserDefaults.standard
+        XCTAssertTrue((preferences.string(forKey: DBKey.householdCode.rawValue) ?? "").isEmpty)
+        XCTAssertTrue((preferences.string(forKey: DBKey.appleUserID.rawValue) ?? "").isEmpty)
+        let json = """
+        {"complete":true,"recipes":[{
+          "id":"stocked-qaf673ba","title":"Fixture bean stew","sourceURL":"https://publisher.example.test/stocked-qaf673ba",
+          "image":"/harvest/approved-img/stocked-qaf673ba.jpg",
+          "ingredients":[{"name":"beans","amount":"1 cup"},{"name":"water","amount":"2 cups"},{"name":"onion","amount":"1"}],
+          "instructions":["Simmer the beans."],"tags":["stocked-qaf673ba"],"categories":["Dinner","One Pot"],
+          "prepTime":"10 min","cookTime":"30 min","totalTime":"55 min"
+        }]}
+        """
+        let (imports, next) = try HarvestCataloguePage.decode(Data(json.utf8), workerBase: worker, cursor: nil)
+        XCTAssertNil(next)
+        let entry = try XCTUnwrap(imports.first?.entry)
+        try await RecipeDatabaseManager.shared.ingestCataloguePage([entry])
+        var filters = FinderFilters()
+        filters.query = "stocked-qaf673ba one pot"
+        filters[.meal] = [.dinner]
+        let found = try await FinderService.query(
+            filters: filters, saved: [], history: [], inventory: [], allergens: [], limit: 10
+        )
+        XCTAssertEqual(found.count, 1)
+        let hit = try XCTUnwrap(found.hits.first)
+        XCTAssertEqual(hit.recipe.id, entry.id)
+        XCTAssertEqual(hit.record.totalMinutes, 55)
+        XCTAssertEqual(hit.databaseEntry?.prepTime, "10 min")
+        XCTAssertEqual(hit.databaseEntry?.cookTime, "30 min")
+    }
+
     func testLegacyAndTotalOnlyPayloadsDoNotInventDurations() throws {
         let json = """
         {"complete":true,"recipes":[

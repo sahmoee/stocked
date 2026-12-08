@@ -39,12 +39,24 @@ class LocationManager: NSObject, CLLocationManagerDelegate {
 
 // MARK: - App entry
 
+/// Explicit opt-in for disposable XCTest hosts. Never changes a Release build.
+nonisolated enum StockedOfflineFixtureMode {
+    static var enabled: Bool {
+        #if DEBUG && targetEnvironment(simulator)
+        ProcessInfo.processInfo.environment["STOCKED_OFFLINE_CATALOGUE_TEST"] == "1"
+        #else
+        false
+        #endif
+    }
+}
+
 @main
 struct StockedApp: App {
     @State private var session = AppSession()
     @UIApplicationDelegateAdaptor(HouseholdAppDelegate.self) private var appDelegate
 
     init() {
+        guard !StockedOfflineFixtureMode.enabled else { return }
         #if DEBUG
         BuildConfigurationGuard.logIssues()
         #endif
@@ -81,6 +93,9 @@ struct StockedApp: App {
 
     var body: some Scene {
         WindowGroup {
+            if StockedOfflineFixtureMode.enabled {
+                Color.clear
+            } else {
             // Feed the live window/container size to every screen. Without this wrapper,
             // `stockedLayout` stayed on its 393pt fallback, so iPad, Split View, landscape,
             // and larger iPhones all rendered a phone-width column in the middle of the
@@ -94,8 +109,10 @@ struct StockedApp: App {
             }
             .stockedAppThemeSurface()
             .environment(session)
+            }
         }
         .onChange(of: scenePhase) { _, phase in
+            guard !StockedOfflineFixtureMode.enabled else { return }
             if phase == .background { QABackgroundRunner.shared.stop() }
             // Persist any pending debounced settings writes before we lose foreground.
             if phase != .active {
