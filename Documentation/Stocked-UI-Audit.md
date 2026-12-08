@@ -45,3 +45,14 @@ Check Add Item and URL Import fields for inherited/double field styling and mini
 Review Quick Update, Add Widgets, and Kitchen Toolbox for themed backgrounds, compact readable rows,
 unclipped large text, and preserved actions. Verify the Settings sheet leaves the source visible;
 opening/dismissing by itself does not prove the sheet geometry.
+
+### Screenshot batch result
+- Offline on iPhone 16e and iPad mini: 49 focused checks passed on each,
+  including normalization of saved legacy font choices to System.
+- A follow-up Settings geometry check and the actual Home Add Widgets
+  presentation passed on both simulators. Reviewed the settled Settings
+  captures and the Add Widgets light and dark large-text captures.
+- Reviewed hosted captures of Add Item, Quick Update, Import from URL and
+  Kitchen Toolbox. These layout checks do not replace real-device,
+  keyboard, account, or interaction testing.
+- No signed distribution was performed for this batch.
