@@ -59,29 +59,22 @@ final class AIInventoryScanner {
     var isScanning = false
     var lastError: String?
 
-    /// Either path being usable is enough to offer the scan: the cloud Worker (richer
-    /// model), or on-device Apple Intelligence (works offline, and covers the Worker
-    /// being unreachable/misconfigured/erroring).
-    static var isAvailable: Bool { StockedWorkerClient.isConfigured || AppleOnDeviceAI.isAvailable }
+    /// The deterministic local audit is available even without AI.
+    static let isAvailable = true
 
     /// True if any chunk used Apple Intelligence or the deterministic device audit.
     private(set) var usedOnDeviceFallback = false
 
-    /// Proposes changes without mutating inventory. Try Apple Intelligence first;
-    /// only send a chunk to the Worker when the on-device pass is unavailable or fails.
-    /// Use the deterministic audit when neither model is reachable.
+    /// Local intelligence first, then the authorized cloud Worker when enabled.
+    /// The deterministic local audit remains the fallback on every device.
     func scan(store: GuestDataStore) async -> [InventoryScanUpdate]? {
         lastError = nil
         usedOnDeviceFallback = false
         let items = store.inventoryItems
         guard !items.isEmpty else { lastError = "Your inventory is empty — nothing to scan."; return nil }
-        guard Self.isAvailable else {
-            lastError = "The AI scan needs the Stocked Worker configured, or Apple Intelligence enabled on this device."
-            return nil
-        }
-
-        // The on-device model has a tighter context window than the Worker.
+        // Smaller on-device chunks fit Foundation Models context; cloud-only scans use 40.
         let chunkSize = AppleOnDeviceAI.isAvailable ? 20 : 40
+        // Chunking prevents max-token truncation on large pantries.
         let chunks = stride(from: 0, to: items.count, by: chunkSize).map {
             Array(items[$0..<min($0 + chunkSize, items.count)])
         }
@@ -91,9 +84,11 @@ final class AIInventoryScanner {
         var lastChunkError: Error?
         var completedLocalAudit = false
         let corrections = AICorrectionStore.shared.promptCorrections()
-        let cloudReachable = StockedWorkerClient.isConfigured && ConnectivityMonitor.isOnlineFlag
+        let cloudReachable = StockedAIPrivacy.allows(.kitchen)
+            && StockedWorkerClient.isConfigured && ConnectivityMonitor.isOnlineFlag
 
         for (index, chunk) in chunks.enumerated() {
+            if Task.isCancelled { return nil }
             if AppleOnDeviceAI.isAvailable {
                 let correctionsList = corrections.keys.sorted().prefix(20).compactMap { key in
                     corrections[key].map { "\(key) → \($0)" }
@@ -113,10 +108,10 @@ final class AIInventoryScanner {
                     completedLocalAudit = true
                     continue
                 }
-                // Failure or timeout: allow one cloud attempt for this chunk.
             }
 
-            if cloudReachable {
+            if Task.isCancelled { return nil }
+            if cloudReachable && lastChunkError == nil {
                 do {
                     let snapshot = chunk.map { item -> [String: Any] in
                         ["id": item.id.uuidString, "name": item.name, "zone": item.zone,
@@ -130,12 +125,12 @@ final class AIInventoryScanner {
                     ]
                     let data = try await StockedWorkerClient.requestData(route: .inventoryScan,
                                                                          payload: payload,
-                                                                         timeout: 90)
+                                                                         timeout: 40)
                     allUpdates.append(contentsOf: Self.decode(data, items: chunk))
                     continue
                 } catch {
                     lastChunkError = error
-                    Log.app.notice("AIInventoryScan: Worker failed for chunk \(index, privacy: .public), using the local rules — \(error.localizedDescription, privacy: .public)")
+                    Log.app.notice("AIInventoryScan: Worker failed for chunk \(index, privacy: .public), using the local food table — \(error.localizedDescription, privacy: .public)")
                 }
             }
 

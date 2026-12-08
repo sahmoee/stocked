@@ -45,7 +45,7 @@ nonisolated enum RecipeGeneratorAI {
     /// branch isn't deployed, or the response can't be parsed into a usable recipe.
     static func generate(idea rawIdea: String, options: Options = Options()) async -> GeneratedRecipe? {
         let idea = rawIdea.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !idea.isEmpty else { return nil }
+        guard !idea.isEmpty, StockedAIPrivacy.allows(.kitchen) else { return nil }
         guard StockedWorkerClient.isConfigured else {
             Log.app.error("RecipeGeneratorAI: skipped — Worker not configured.")
             return nil

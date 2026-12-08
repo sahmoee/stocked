@@ -208,9 +208,8 @@ nonisolated struct LocalInventoryItem: Identifiable, Codable, Sendable, Equatabl
     var effectiveLevel: Double {
         // #13 perf: compute the day delta once instead of going through isExpired +
         // isExpiringSoon, each of which independently hit Calendar/dateComponents.
-        guard let exp = expirationDate else { return level }
-        let days = LocalInventoryItem.cal.dateComponents([.day], from: Date(), to: exp).day ?? 999
-        if days < 0 { return 0 }
+        guard let days = daysUntilExpiry else { return level }
+        if days < 0  { return 0 }
         if days <= KitchenThresholds.expiringSoonDays { return level * 0.5 }
         return level
     }

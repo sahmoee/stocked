@@ -12,6 +12,14 @@ nonisolated enum StockedWorkerRoute: String, Sendable {
     case inventoryIntent
     case inventoryScan
 
+    var privacyScope: StockedAIPrivacy.Scope {
+        switch self {
+        case .receiptText: return .receiptText
+        case .receiptImage, .barcode: return .disabled
+        case .recipeImport, .recipeGeneration, .inventoryIntent, .inventoryScan: return .kitchen
+        }
+    }
+
     var schemaVersion: Int {
         switch self {
         case .receiptText, .receiptImage: return 2
@@ -41,8 +49,8 @@ nonisolated enum StockedWorkerRoute: String, Sendable {
         case .barcode: return 30 * 24 * 3600
         case .recipeImport: return 30 * 24 * 3600
         case .recipeGeneration: return 0
-        case .inventoryIntent: return 7 * 24 * 3600
-        case .inventoryScan: return 2 * 3600
+        case .inventoryIntent: return 0
+        case .inventoryScan: return 0
         case .receiptText, .receiptImage: return 0
         }
     }
@@ -87,7 +95,8 @@ nonisolated enum StockedWorkerClient {
                             payload: [String: Any],
                             timeout: TimeInterval = 30,
                             cacheTTL: TimeInterval? = nil) async throws -> Data {
-        guard let endpoint = url() else { throw StockedServiceError.notConfigured("Stocked AI") }
+        guard StockedAIPrivacy.allows(route.privacyScope) else { throw StockedServiceError.cloudAIDisabled }
+        guard let endpoint = StockedUnifiedWorker.aiURL() else { throw StockedServiceError.notConfigured("Stocked AI") }
         guard ConnectivityMonitor.isOnlineFlag else { throw StockedServiceError.offline }
         // Remote kill switch (GET /configuration): a broken/runaway AI feature can be turned
         // off server-side without an app update. Fails open when no config was fetched.
@@ -96,6 +105,12 @@ nonisolated enum StockedWorkerClient {
         }
 
         var enriched = payload
+        if route == .receiptText {
+            let receipt = StockedAIPrivacy.receiptTextForCloud(payload["receipt"] as? String ?? "")
+            guard !receipt.isEmpty else { throw StockedServiceError.invalidRequest("No receipt item lines are suitable for cloud reading.") }
+            // No photos, preferred store, or learned correction history are sent.
+            enriched = ["receipt": receipt]
+        }
         enriched["route"] = route.rawValue
         enriched["schemaVersion"] = route.schemaVersion
         enriched["clientVersion"] = BuildConfig.version
@@ -117,16 +132,18 @@ nonisolated enum StockedWorkerClient {
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         BuildConfig.authorizeWorkerRequest(&request)
-        // Additive short-lived session credential (best-effort; X-Stocked-Key still authorizes
-        // the request if this is nil). See StockedSession.
-        if let session = await StockedSession.shared.currentToken() {
-            request.setValue(session, forHTTPHeaderField: "X-Stocked-Session")
+        guard let token = await StockedSession.shared.currentToken() else {
+            throw StockedServiceError.workerSessionUnavailable
         }
+        if Task.isCancelled { throw StockedServiceError.cancelled }
+        // Setup may be in flight when the user turns consent off.
+        guard StockedAIPrivacy.allows(route.privacyScope) else { throw StockedServiceError.cloudAIDisabled }
+        request.setValue(token, forHTTPHeaderField: "X-Stocked-Session")
         request.httpBody = payloadData
         request.timeoutInterval = timeout
 
         do {
-            let (data, response) = try await URLSession.shared.sowensData(for: request)
+            let (data, response) = try await StockedAIHTTP.session.sowensData(for: request)
             guard let http = response as? HTTPURLResponse else {
                 throw StockedServiceError.malformedResponse("The Worker returned no HTTP response.")
             }
@@ -136,10 +153,12 @@ nonisolated enum StockedWorkerClient {
             }
             guard (200..<300).contains(http.statusCode) else {
                 let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-                let baseDetail = object?["error"] as? String
-                let code = object?["code"] as? String
-                if code == "kvQuota" { throw StockedServiceError.quotaExhausted(baseDetail ?? "Household sync storage is temporarily unavailable.") }
-                throw StockedServiceError.httpStatus(http.statusCode, Self.diagnosticDetail(base: baseDetail, code: code, object: object))
+                if http.statusCode == 401 { await StockedSession.shared.invalidate() }
+                // Provider diagnostics can echo a request. Never surface raw upstream bodies.
+                if object?["code"] as? String == "kvQuota" {
+                    throw StockedServiceError.quotaExhausted("Stocked's cloud service is temporarily unavailable.")
+                }
+                throw StockedServiceError.httpStatus(http.statusCode, nil)
             }
             // Validate the envelope now so truncation and empty responses never enter the cache.
             _ = try AIResponseDecoder.textResponse(from: data)
@@ -153,35 +172,6 @@ nonisolated enum StockedWorkerClient {
         } catch let error as StockedServiceError { throw error }
         catch is CancellationError { throw StockedServiceError.cancelled }
         catch { throw StockedServiceError.transport(error.localizedDescription) }
-    }
-
-    /// Unpacks the Worker's error envelope ({ error, code, requestId, ...extra }) into one
-    /// readable line so a failure is diagnosable straight from the app's error text — no
-    /// server-side log access needed. The Worker attaches different `extra` fields depending
-    /// on where the failure happened:
-    ///   • upstream call never produced a response to validate → upstreamStatus/upstreamBody
-    ///     (the raw Anthropic HTTP status + error body, e.g. an auth or model-id problem)
-    ///   • the model answered but its JSON failed schema validation → errors[] (field/code pairs)
-    private static func diagnosticDetail(base: String?, code: String?, object: [String: Any]?) -> String? {
-        var parts: [String] = []
-        if let base, !base.isEmpty { parts.append(base) }
-        if let code, !code.isEmpty { parts.append("[\(code)]") }
-        if let status = object?["upstreamStatus"] as? Int {
-            var bit = "upstream \(status)"
-            if let body = object?["upstreamBody"] as? String, !body.isEmpty {
-                bit += ": \(body.prefix(240))"
-            }
-            parts.append(bit)
-        }
-        if let errors = object?["errors"] as? [[String: Any]], !errors.isEmpty {
-            let summary = errors.prefix(5).map { e -> String in
-                let field = (e["field"] as? String) ?? "?"
-                let ecode = (e["code"] as? String) ?? "?"
-                return "\(field):\(ecode)"
-            }.joined(separator: ", ")
-            parts.append("schema errors: \(summary)")
-        }
-        return parts.isEmpty ? base : parts.joined(separator: " — ")
     }
 
     static func completionResponse(route: StockedWorkerRoute,

@@ -28,7 +28,7 @@
 
 import Foundation
 
-enum StockedUnifiedWorker {
+nonisolated enum StockedUnifiedWorker {
 
     /// The merged Worker's base. Unchanged from `BuildConfig.receiptWorkerURL` —
     /// the custom domain moved to the new script, so the app didn't have to.
@@ -69,11 +69,89 @@ enum StockedUnifiedWorker {
         return url.scheme == "https" && !host.contains("REPLACE-WITH-YOUR-WORKER")
     }
 
+    /// Private AI payloads use the explicit app namespace and pinned origin.
+    static func aiURL(_ component: String? = nil) -> URL? {
+        guard let parts = URLComponents(string: baseURLString),
+              parts.scheme == "https", parts.host == "api.sowensstudios.com",
+              parts.port == nil || parts.port == 443,
+              parts.user == nil, parts.password == nil,
+              parts.path.isEmpty || parts.path == "/",
+              parts.query == nil, parts.fragment == nil,
+              let origin = parts.url else { return nil }
+        let base = origin.appendingPathComponent("stocked")
+        return component.map { base.appendingPathComponent($0) } ?? base
+    }
+
     /// Diagnostics: the merged Worker's cross-app status page. Every response
     /// from the Worker also carries `X-Worker-App`, which says which app's module
     /// answered — the fastest way to confirm a request landed where you meant.
     static var unifiedHealthURL: URL? {
         guard let base = URL(string: baseURLString) else { return nil }
         return base.appendingPathComponent("_unified/health")
+    }
+}
+
+// Per-install preferences, independent of household sync and Apple Intelligence.
+// Existing and new installations without a choice stay local.
+nonisolated enum StockedAIPrivacy {
+    static let kitchenKey = "stocked.cloudAI.kitchen.enabled"
+    static let receiptTextKey = "stocked.cloudAI.receiptText.enabled"
+
+    enum Scope: Sendable { case kitchen, receiptText, disabled }
+
+    static func allows(_ scope: Scope, defaults: UserDefaults = .standard) -> Bool {
+        switch scope {
+        case .kitchen: return defaults.bool(forKey: kitchenKey)
+        case .receiptText: return defaults.bool(forKey: receiptTextKey)
+        case .disabled: return false
+        }
+    }
+
+    // Only priced item-like OCR rows are candidates. Keep full OCR and the
+    // photo on-device; omit common identity, receipt and payment rows.
+    private static let sensitiveReceiptText = try! NSRegularExpression(
+        pattern: #"\b(?:approval|auth(?:orization)?|balance|card|cash|change|credit|debit|email|loyalty|member(?:ship)?|payment|phone|receipt|reference|refund|register|subtotal|tax|tender|terminal|total|transaction|visa|mastercard|amex|[a-z]{2}\s+[0-9]{5})\b|@|https?://|(?:[0-9][\s-]?){7,}"#,
+        options: .caseInsensitive
+    )
+    private static let receiptPrice = try! NSRegularExpression(
+        pattern: #"\s\$?[0-9]{1,4}[.,][0-9]{2}(?:\s*[A-Z*])?\s*$"#, options: .caseInsensitive
+    )
+    private static let streetAddress = try! NSRegularExpression(
+        pattern: #"^\s*[0-9]{1,6}\s+.+\b(?:ave(?:nue)?|blvd|boulevard|drive|hwy|highway|lane|road|rd|street|st|suite|way)\b"#,
+        options: .caseInsensitive
+    )
+
+    static func receiptTextForCloud(_ text: String) -> String {
+        var kept: [String] = []
+        var bytes = 0
+        for raw in text.split(whereSeparator: \.isNewline).prefix(250) {
+            let line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard line.utf8.count <= 160, line.contains(where: \.isLetter) else { continue }
+            let range = NSRange(line.startIndex..., in: line)
+            guard receiptPrice.firstMatch(in: line, range: range) != nil,
+                  sensitiveReceiptText.firstMatch(in: line, range: range) == nil,
+                  streetAddress.firstMatch(in: line, range: range) == nil else { continue }
+            bytes += line.utf8.count + 1
+            if bytes > 12_000 || kept.count == 90 { break }
+            kept.append(line)
+        }
+        return kept.joined(separator: "\n")
+    }
+}
+
+/// AI and session credentials must not follow redirects to another origin.
+nonisolated final class StockedAIHTTP: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    static let shared = StockedAIHTTP()
+    static let session: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpShouldSetCookies = false
+        configuration.urlCache = nil
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        return URLSession(configuration: configuration, delegate: shared, delegateQueue: nil)
+    }()
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        completionHandler(nil)
     }
 }

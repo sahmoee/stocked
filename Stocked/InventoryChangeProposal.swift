@@ -801,6 +801,11 @@ final class InventoryIntentParser {
         if localChanges.contains(where: { if case .clearAll = $0.action { return true } else { return false } }) {
             return localChanges
         }
+        // Ordinary recognized requests stay local rather than spending a cloud call.
+        // Multi-clause requests may need cloud parsing to avoid only applying part.
+        let possibleMultiple = trimmed.range(of: #"[,;\n]|\b(?:and|then|also)\b"#,
+                                             options: [.regularExpression, .caseInsensitive]) != nil
+        if !possibleMultiple && !localChanges.isEmpty { return localChanges }
         isParsing = true
         defer { isParsing = false }
         if AppleOnDeviceIntent.isAvailable {
@@ -812,6 +817,12 @@ final class InventoryIntentParser {
                let proposed = Self.onDeviceProposals(edits, items: store.inventoryItems) {
                 return Self.withUncoveredLocalChanges(proposed, local: localChanges)
             }
+        }
+        if Task.isCancelled { return nil }
+        guard StockedAIPrivacy.allows(.kitchen) else {
+            if !localChanges.isEmpty { return localChanges }
+            lastError = "Couldn't match this request on-device. Try one item at a time or enable kitchen Cloud AI in Settings."
+            return nil
         }
         guard StockedWorkerClient.isConfigured, ConnectivityMonitor.isOnlineFlag else {
             if !localChanges.isEmpty { return localChanges }

@@ -178,6 +178,40 @@ nonisolated enum MeasureParser {
         return Measure(amount: amount, unit: unit, name: name, raw: original)
     }
 
+    // Cooking instructions display both bounds, while matching intentionally uses
+    // the lower bound from parse(). Preserve the original unit/name spelling here.
+    private static let displayQuantityPattern: NSRegularExpression = {
+        let vulgar = String(unicodeFractions.keys.sorted())
+        let quantity = #"(?:[0-9]+\s+(?:[0-9]+/[0-9]+|[\#(vulgar)])|[0-9]+/[0-9]+|[0-9]*[\#(vulgar)]|(?:[0-9]+(?:[.,][0-9]+)?|[.,][0-9]+))"#
+        return try! NSRegularExpression(pattern: #"^\s*(\#(quantity))(?:\s*(?:[-–—]|\bto\b)\s*(\#(quantity)))?(?=\s|$)"#,
+                                        options: .caseInsensitive)
+    }()
+
+    static func displayQuantity(in line: String) -> (lower: Double, upper: Double?, remainder: String)? {
+        guard let match = displayQuantityPattern.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)),
+              let matchedRange = Range(match.range, in: line) else { return nil }
+        func amount(at index: Int) -> Double? {
+            guard let range = Range(match.range(at: index), in: line) else { return nil }
+            let parts = line[range].split(whereSeparator: \.isWhitespace)
+            let values = parts.compactMap { number(normalizeDecimalCommas(String($0))) }
+            guard values.count == parts.count, let first = values.first,
+                  values.allSatisfy({ $0.isFinite && $0 >= 0 }) else { return nil }
+            if values.count == 1 { return first }
+            guard values.count == 2, values[1] < 1 else { return nil }
+            return first + values[1]
+        }
+        guard let lower = amount(at: 1) else { return nil }
+        let upper = amount(at: 2)
+        if match.range(at: 2).location != NSNotFound {
+            guard let upper, upper >= lower else { return nil }
+        }
+        let remainder = line[matchedRange.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
+        // A failed second bound is not part of the ingredient name.
+        guard !remainder.hasPrefix("-"), !remainder.hasPrefix("–"), !remainder.hasPrefix("—"),
+              !remainder.lowercased().hasPrefix("to ") else { return nil }
+        return (lower, upper, remainder)
+    }
+
     // ── Numbers ──────────────────────────────────────────────────────────────
 
     /// One number from one token: "2", "2.5", "1/2", "½", "1½".

@@ -60,9 +60,14 @@ struct ReceiptScannerView: View {
     // (e.g. from InventoryView). This is why the header X did nothing in the overlay.
     @Environment(\.stockedDismiss) var stockedDismiss
     private func closeScanner() {
+        receiptScanID = UUID()
+        receiptParseTask?.cancel()
         if let stockedDismiss { stockedDismiss() } else { dismiss() }
     }
 
+    @AppStorage(StockedAIPrivacy.receiptTextKey) private var receiptCloudAI = false
+    @State private var receiptParseTask: Task<Void, Never>?
+    @State private var receiptScanID = UUID()
     @State private var phase:        Phase  = .instructions
     @State private var capturedText  = ""
     @State private var lineItems:    [ReceiptLineItem] = []
@@ -230,6 +235,10 @@ struct ReceiptScannerView: View {
             }
         }
         .task { await loadArchive() }
+        .onDisappear {
+            receiptScanID = UUID()
+            receiptParseTask?.cancel()
+        }
         .qaScreen("Receipt Scanner")
     }
 
@@ -257,8 +266,18 @@ struct ReceiptScannerView: View {
             VStack(alignment: .leading, spacing: 14) {
                 tipRow(icon: "lightbulb.fill",        text: "Hold phone flat above the receipt")
                 tipRow(icon: "sun.max.fill",           text: "Use good lighting — avoid shadows")
-                tipRow(icon: "checkmark.circle.fill",  text: "AI identifies food items automatically")
+                tipRow(icon: "checkmark.circle.fill",  text: "Review food items before adding them")
                 tipRow(icon: "photo.on.rectangle",     text: "Or import a screenshot of an e-receipt")
+            }
+            .padding(.horizontal, 20)
+
+
+            VStack(alignment: .leading, spacing: 4) {
+                Toggle("Cloud AI for receipt text", isOn: $receiptCloudAI)
+                    .tint(session.accentColor)
+                Text("Optional fallback if on-device reading can't help. Stocked sends only selected item text, never the photo.")
+                    .scaledFont(12).foregroundStyle(session.themeSecondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.horizontal, 20)
 
@@ -1094,25 +1113,40 @@ extension ReceiptScannerView {
 
     // MARK: - OCR on photo (screenshot / e-receipt import)
     func runOCROnImage(_ image: UIImage) {
-        guard let cgImage = image.cgImage else { return }
+        let scanID = UUID()
+        receiptScanID = scanID
+        receiptParseTask?.cancel()
         phase = .review
-        isProcessing = true
-        // Another page of the same receipt keeps the items already reviewed.
         if !isAddingAnotherPage { lineItems = [] }
+        errorMsg = ""
+        guard let cgImage = image.cgImage else {
+            isProcessing = false
+            errorMsg = "Couldn't open that receipt image."
+            return
+        }
+        isProcessing = true
         DispatchQueue.global(qos: .userInitiated).async {
-            let request = VNRecognizeTextRequest { req, _ in
-                let strings = (req.results as? [VNRecognizedTextObservation])?
-                    .compactMap { $0.topCandidates(1).first?.string } ?? []
-                let combined = strings.joined(separator: "\n")
+            let request = VNRecognizeTextRequest()
+            request.recognitionLevel = .accurate
+            request.usesLanguageCorrection = true
+            do {
+                try VNImageRequestHandler(cgImage: cgImage).perform([request])
+                let combined = (request.results ?? [])
+                    .compactMap { $0.topCandidates(1).first?.string }
+                    .joined(separator: "\n")
                 Task { @MainActor in
+                    guard self.receiptScanID == scanID else { return }
                     self.capturedText = combined
                     self.detectedStore = self.detectStoreName(from: combined)
                     self.parseReceiptWithAI(combined)
                 }
+            } catch {
+                Task { @MainActor in
+                    guard self.receiptScanID == scanID else { return }
+                    self.isProcessing = false
+                    self.errorMsg = "Couldn't read this photo. Try a clearer image."
+                }
             }
-            request.recognitionLevel = .accurate
-            request.usesLanguageCorrection = true
-            try? VNImageRequestHandler(cgImage: cgImage).perform([request])
         }
     }
 
@@ -1159,97 +1193,68 @@ extension ReceiptScannerView {
         TOTAL 47.82
         """
         capturedText = demo
-        parseReceiptWithAI(demo)
+        parseReceiptWithAI(demo, allowCloud: false)
         phase = .review
     }
 
-    // MARK: - AI Parsing
-    // MARK: - Receipt parsing (image-first, with fallbacks)
-    // 1) parseReceipt(image:)  → send PHOTO to Claude (best). 2) parseReceiptWithAI(text:)
-    // → OCR text to Claude (fallback). 3) fallbackParse(text:) → offline regex.
+    // MARK: - Receipt parsing
 
-    private func learnedCorrectionsPayload() -> [[String: String]] {
-        session.guestStore.ocrDictionary
-            .sorted { $0.useCount > $1.useCount }.prefix(40)
-            .map { ["raw": $0.rawText, "name": $0.resolved] }
-    }
-
-    /// PRIMARY — send the receipt photo to Claude via the Worker.
     func parseReceipt(image: UIImage) {
-        phase = .review; isProcessing = true; errorMsg = ""
-        if !isAddingAnotherPage { lineItems = [] }
-        guard ConnectivityMonitor.isOnlineFlag else { runOCROnImage(image); return }
-        guard let jpeg = Self.downscaledJPEG(image, maxDimension: 1600, quality: 0.7),
-              StockedWorkerClient.isConfigured else { runOCROnImage(image); return }
-        var payload: [String: Any] = ["imageBase64": jpeg.base64EncodedString(),
-                                      "imageMediaType": "image/jpeg"]
-        let storeHint = detectedStore.isEmpty ? session.preferredStore : detectedStore
-        if !storeHint.isEmpty { payload["storeName"] = storeHint }
-        let corrections = learnedCorrectionsPayload()
-        if !corrections.isEmpty { payload["corrections"] = corrections }
-        Task { @MainActor in
-            do {
-                // Image requests deliberately bypass persistent result caching.
-                let data = try await StockedWorkerClient.requestData(route: .receiptImage,
-                                                                     payload: payload,
-                                                                     timeout: 50,
-                                                                     cacheTTL: 0)
-                if let items = self.decodeItems(from: data), !items.isEmpty {
-                    self.applyParsed(items, from: data)
-                } else { self.runOCROnImage(image) }
-            } catch {
-                // Plain language instead of a raw URLError; the on-device scan still runs.
-                self.errorMsg = (error as? URLError) != nil
-                    ? "Couldn't reach smart reading (offline?) — here's a basic scan instead."
-                    : "Smart reading didn't work for this receipt — here's a basic scan instead."
-                self.runOCROnImage(image)
-            }
-        }
+        // Photos always stay on-device, even when receipt text sharing is enabled.
+        runOCROnImage(image)
     }
 
-    /// FALLBACK — OCR text to Claude via the Worker.
-    private func parseReceiptWithAI(_ receiptText: String) {
+    private func parseReceiptWithAI(_ receiptText: String, allowCloud: Bool = true) {
         isProcessing = true; errorMsg = ""
-        var payload: [String: Any] = ["receipt": receiptText]
+        receiptParseTask?.cancel()
+        let scanID = UUID()
+        receiptScanID = scanID
         let storeHint = detectedStore.isEmpty ? session.preferredStore : detectedStore
-        if !storeHint.isEmpty { payload["storeName"] = storeHint }
-        let corrections = learnedCorrectionsPayload()
-        if !corrections.isEmpty { payload["corrections"] = corrections }
-        guard StockedWorkerClient.isConfigured else {
-            isProcessing = false; setParsed(fallbackParse(receiptText)); return
-        }
-        Task { @MainActor in
-            do {
-                let data = try await StockedWorkerClient.requestData(route: .receiptText,
-                                                                     payload: payload,
-                                                                     timeout: 45,
-                                                                     cacheTTL: 0)
-                if let items = self.decodeItems(from: data), !items.isEmpty {
-                    self.applyParsed(items, from: data)
-                } else {
-                    self.setParsed(fallbackParse(receiptText)); self.isProcessing = false
-                }
-            } catch {
-                self.errorMsg = "Smart reading was unavailable — showing a basic scan instead."
-                self.setParsed(fallbackParse(receiptText))
-                self.isProcessing = false
+        receiptParseTask = Task { @MainActor in
+            defer { if receiptScanID == scanID { isProcessing = false } }
+            guard !receiptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                errorMsg = "No receipt text found. Try a clearer image."
+                return
             }
+            if AppleOnDeviceReceipt.isAvailable,
+               let local = try? await AppleOnDeviceReceipt.parse(text: receiptText, storeHint: storeHint),
+               local.complete, !Task.isCancelled, receiptScanID == scanID {
+                let sourceRows = Set(receiptText.split(whereSeparator: \.isNewline).map { FoodNameMatcher.normalized(String($0)) })
+                let rows = local.lines.compactMap { line -> [String: Any]? in
+                    let source = FoodNameMatcher.normalized(line.rawText)
+                    guard !source.isEmpty, sourceRows.contains(source), line.confidence >= 0.55 else { return nil }
+                    var row: [String: Any] = ["raw": line.rawText, "resolved": line.name,
+                                              "quantity": min(999, line.quantity), "isFood": true]
+                    row["unitPrice"] = line.unitPrice
+                    row["totalPrice"] = line.totalPrice
+                    return row
+                }
+                // A partial or ungrounded model result must not discard receipt rows.
+                if rows.count == local.lines.count {
+                    let items = normalizeReceiptRows(rows)
+                    if !items.isEmpty {
+                        setParsed(items)
+                        return
+                    }
+                }
+            }
+            guard !Task.isCancelled, receiptScanID == scanID else { return }
+            let canSend = allowCloud && StockedAIPrivacy.allows(.receiptText)
+                && StockedWorkerClient.isConfigured && ConnectivityMonitor.isOnlineFlag
+                && !StockedAIPrivacy.receiptTextForCloud(receiptText).isEmpty
+            if canSend {
+                let result = try? await StockedWorkerClient.requestData(
+                    route: .receiptText, payload: ["receipt": receiptText], timeout: 25, cacheTTL: 0
+                )
+                guard !Task.isCancelled, receiptScanID == scanID else { return }
+                if let result, let items = decodeItems(from: result), !items.isEmpty {
+                    setParsed(items)
+                    return
+                }
+                errorMsg = "Cloud reading wasn't available. Showing a basic scan instead."
+            }
+            setParsed(fallbackParse(receiptText))
         }
-    }
-
-    /// Apply parsed items; #4 multi-photo appends instead of replacing; also reads
-    /// store + date (#5) from the AI response meta if present.
-    private func applyParsed(_ items: [ReceiptLineItem], from data: Data) {
-        setParsed(items)
-        // #5 — pull store/date from the response's meta object if the model returned one.
-        if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           let content = json["content"] as? [[String: Any]],
-           let text = content.first?["text"] as? String,
-           let metaStart = text.range(of: "\"_meta\"") {
-            _ = metaStart  // meta is best-effort; store detection also runs on OCR text below
-        }
-        if detectedStore.isEmpty { detectedStore = detectStoreName(from: capturedText) }
-        isProcessing = false
     }
 
     /// Every parse path (photo, OCR text, offline fallback) lands here, so a second
@@ -1269,6 +1274,10 @@ extension ReceiptScannerView {
         guard let response = try? AIResponseDecoder.textResponse(from: data),
               let jsonData = try? AIResponseDecoder.jsonData(from: response.text, root: "["),
               let array = try? JSONSerialization.jsonObject(with: jsonData) as? [[String: Any]] else { return nil }
+        return normalizeReceiptRows(array)
+    }
+
+    private func normalizeReceiptRows(_ array: [[String: Any]]) -> [ReceiptLineItem] {
         let receiptDB = ReceiptDatabase.shared
         let abbreviationDB = ReceiptAbbreviationDatabase.shared
         let storeHint = detectedStore.isEmpty ? session.preferredStore : detectedStore
@@ -1319,18 +1328,6 @@ extension ReceiptScannerView {
         return ReceiptProcessingService.consolidate(parsed, key: \.resolved, quantity: \.quantity) { item, total in
             var copy = item; copy.quantity = total; return copy
         }
-    }
-
-    private static func downscaledJPEG(_ image: UIImage, maxDimension: CGFloat, quality: CGFloat) -> Data? {
-        let size = image.size
-        guard size.width > 0, size.height > 0 else { return nil }
-        let scale = min(1, maxDimension / max(size.width, size.height))
-        let newSize = CGSize(width: size.width * scale, height: size.height * scale)
-        let fmt = UIGraphicsImageRendererFormat.default(); fmt.scale = 1
-        let rendered = UIGraphicsImageRenderer(size: newSize, format: fmt).image { _ in
-            image.draw(in: CGRect(origin: .zero, size: newSize))
-        }
-        return rendered.jpegData(compressionQuality: quality)
     }
 
     private func fallbackParse(_ text: String) -> [ReceiptLineItem] {

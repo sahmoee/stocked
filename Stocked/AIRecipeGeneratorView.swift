@@ -16,6 +16,8 @@ struct AIRecipeGeneratorView: View {
     @Environment(\.stockedMotion) private var motion
     private func close() { if let stockedDismiss { stockedDismiss() } else { dismiss() } }
 
+    @AppStorage(StockedAIPrivacy.kitchenKey) private var kitchenCloudAI = false
+
     // Input
     @State private var idea: String = ""
     @State private var haveText: String = ""        // comma-separated on-hand ingredients
@@ -182,8 +184,9 @@ struct AIRecipeGeneratorView: View {
             .disabled(!canGenerate || isGenerating)
             .padding(.top, 4)
 
-            if !RecipeGeneratorAI.isAvailable {
-                Text("AI recipes need an internet connection and the recipe service set up.")
+            if !kitchenCloudAI || !RecipeGeneratorAI.isAvailable {
+                Text(kitchenCloudAI ? "AI recipes need an internet connection and the recipe service set up."
+                                    : "Recipe generation sends your request and relevant kitchen details to the AI service. Enable kitchen Cloud AI in Settings → AI & Privacy, or use the saved recipe library.")
                     .scaledFont(12)
                     .foregroundStyle(session.themeTextColor.opacity(0.7))
             }
@@ -191,7 +194,7 @@ struct AIRecipeGeneratorView: View {
     }
 
     private var canGenerate: Bool {
-        idea.trimmingCharacters(in: .whitespacesAndNewlines).count >= 3 && RecipeGeneratorAI.isAvailable
+        kitchenCloudAI && idea.trimmingCharacters(in: .whitespacesAndNewlines).count >= 3 && RecipeGeneratorAI.isAvailable
     }
 
     // MARK: - Result

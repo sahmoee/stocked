@@ -75,19 +75,13 @@ nonisolated enum RecipeImportAI {
         if let urlKey, let hit = loadCached(urlKey) { return hit }
         if let hit = loadCached(textKey) { return hit }
 
-        guard StockedWorkerClient.isConfigured else { return nil }
-
-        // One retry (#4): a small model occasionally emits not-quite-JSON; a second pass
-        // usually lands it before we fall back to the on-device parser.
-        for attempt in 0..<2 {
-            if let recipe = await callWorker(text: trimmed) {
-                saveCached(textKey, recipe)
-                if let urlKey { saveCached(urlKey, recipe) }
-                return recipe
-            }
-            if attempt == 1 { return nil }
-        }
-        return nil
+        guard StockedAIPrivacy.allows(.kitchen), StockedWorkerClient.isConfigured,
+              let recipe = await callWorker(text: trimmed) else { return nil }
+        // The Worker already handles schema repair and route-level retry. Don't
+        // issue an extra paid request from the client; keep the local import instead.
+        saveCached(textKey, recipe)
+        if let urlKey { saveCached(urlKey, recipe) }
+        return recipe
     }
 
     private static func callWorker(text: String) async -> AIRecipe? {

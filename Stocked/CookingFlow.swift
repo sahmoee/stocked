@@ -214,40 +214,8 @@ struct RecipeOverviewView: View {
     /// #16 — prepared off the UI actor together with ingredient stock matching.
     private var estimatedTimerMinutes: Int? { overviewSnapshot.estimatedTimerMinutes }
 
-    // Scale a single ingredient string by scaleFactor, then convert its unit to the
-    // user's selected measurement system (US/metric, incl. cups↔grams) when recognized.
-    private func scaleIngredient(_ ing: String) -> String {
-        // Match leading quantity: "2 cups", "1½ tbsp", "0.5 tsp", "3-4 cloves"
-        let pattern = #"^(\d+[\.\d]*)([\u00BD\u2153\u2154\u00BC\u00BE]?)\s*(?:-\s*\d+)?\s+"#
-        guard let range = ing.range(of: pattern, options: .regularExpression) else { return ing }
-        let numStr = String(ing[range])
-            .replacingOccurrences(of: "½", with: ".5").replacingOccurrences(of: "⅓", with: ".33")
-            .replacingOccurrences(of: "⅔", with: ".67").replacingOccurrences(of: "¼", with: ".25")
-            .replacingOccurrences(of: "¾", with: ".75")
-        guard let num = Double(numStr.trimmingCharacters(in: .whitespaces).components(separatedBy: " ").first ?? "") else { return ing }
-        let scaled = num * scaleFactor
-        let rest = String(ing[range.upperBound...])
-
-        // Try unit conversion: the first token of `rest` is often the unit.
-        let tokens = rest.split(separator: " ", maxSplits: 1).map(String.init)
-        if let unitToken = tokens.first,
-           UnitConverter.kind(of: unitToken) != .count {
-            let ingredientName = tokens.count > 1 ? tokens[1] : rest
-            let converted = UnitConverter.convert(amount: scaled, unit: unitToken,
-                                                  ingredient: ingredientName,
-                                                  to: session.unitSystem)
-            return "\(formatNum(converted.value)) \(converted.unit) \(ingredientName)".trimmingCharacters(in: .whitespaces)
-        }
-
-        // No recognizable unit — just show the scaled number (unchanged behavior).
-        guard scaleFactor != 1.0 else { return ing }
-        return formatNum(scaled) + " " + rest
-    }
-
-    private func formatNum(_ x: Double) -> String {
-        if x == x.rounded() { return String(Int(x.rounded())) }
-        if x < 1 { return String(format: "%.2g", x) }
-        return String(format: "%.1f", x).replacingOccurrences(of: ".0", with: "")
+    private func scaleIngredient(_ ingredient: String) -> String {
+        UnitConverter.scaleIngredientLine(ingredient, by: scaleFactor, to: session.unitSystem)
     }
 
     private var scaledIngredients: [String] {

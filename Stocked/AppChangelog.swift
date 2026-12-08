@@ -108,6 +108,21 @@ struct StockedChangelog {
     // ────────────────────────────────────────────────────────────────────────
 
     static let developmentVersions: [ChangelogVersion] = [
+        developmentVersions01,
+        developmentVersions02,
+        developmentVersions03,
+        developmentVersions04,
+        developmentVersions05,
+        developmentVersions06,
+        developmentVersions07,
+        developmentVersions08,
+        developmentVersions09,
+        developmentVersions10,
+        developmentVersions11,
+        developmentVersions12
+    ].flatMap { $0 }
+
+    private static let developmentVersions01: [ChangelogVersion] = [
                 // -- 4.30 (build 90) -- Safer saving, faster adding, clearer screens --
                 ChangelogVersion(
                     version: "4.30",
@@ -624,6 +639,10 @@ struct StockedChangelog {
                                detail: "Duplicate rows in Data and Storage were combined. One clean list now covers transferring your kitchen, backing up to iCloud, storage and auto backup, deleting iCloud data, and clearing the app."),
             ]),
         // ── 4.11 (build 30) — Quick Update understands brands and clear-all ──
+
+    ]
+
+    private static let developmentVersions02: [ChangelogVersion] = [
         ChangelogVersion(
             version: "4.11",
             buildDate: "Build 30 · July 7, 2026",
@@ -996,6 +1015,10 @@ struct StockedChangelog {
                                detail: "Press and hold an inventory item to move it to the grocery list. It leaves your inventory and lands on your shopping list, with an undo if you change your mind."),
             ]),
         // ── 2.3 (build 4) — Create with AI in the hub grid ────────────────────
+
+    ]
+
+    private static let developmentVersions03: [ChangelogVersion] = [
         ChangelogVersion(
             version: "2.3",
             buildDate: "Build 4 · June 30, 2026 at 2:00 AM",
@@ -1278,6 +1301,10 @@ struct StockedChangelog {
                                detail: "You can now give your chef a different skin tone or use your own photo. Tap your chef avatar to choose."),
             ]),
         // ── 07.35 — Build 294 (June 2026) ─────────────────────────────────────
+
+    ]
+
+    private static let developmentVersions04: [ChangelogVersion] = [
         ChangelogVersion(
             version: "07.35",
             buildDate: "Build 294 · June 2026",
@@ -1623,6 +1650,10 @@ struct StockedChangelog {
             ]
         ),
         // ── 07.9 — Build 268 (June 2026) ──────────────────────────────────────
+
+    ]
+
+    private static let developmentVersions05: [ChangelogVersion] = [
         ChangelogVersion(
             version: "07.9",
             buildDate: "Build 268 · June 2026",
@@ -2037,6 +2068,10 @@ struct StockedChangelog {
             ]
         ),
         // ── 0.5.2 — Build 237 (June 2026) ──────────────────────────────────────
+
+    ]
+
+    private static let developmentVersions06: [ChangelogVersion] = [
         ChangelogVersion(
             version: "0.5.2",
             buildDate: "Build 237 · June 2026",
@@ -2385,6 +2420,10 @@ struct StockedChangelog {
             ]
         ),
         // ── 0.3.10 — Build 211 (June 2026) ─────────────────────────────────────
+
+    ]
+
+    private static let developmentVersions07: [ChangelogVersion] = [
         ChangelogVersion(
             version: "0.3.10",
             buildDate: "Build 211 · June 2026",
@@ -2706,6 +2745,10 @@ struct StockedChangelog {
             ]
         ),
         // ── 0.2.86 — Build 187 (June 2026) ──────────────────────────────────────
+
+    ]
+
+    private static let developmentVersions08: [ChangelogVersion] = [
         ChangelogVersion(
             version: "0.2.86",
             buildDate: "Build 187 · June 2026",
@@ -3066,6 +3109,10 @@ struct StockedChangelog {
             ]
         ),
         // ── 0.2.62 — Build 163 (June 2026) ──────────────────────────────────────
+
+    ]
+
+    private static let developmentVersions09: [ChangelogVersion] = [
         ChangelogVersion(
             version: "0.2.62",
             buildDate: "Build 163 · June 2026",
@@ -3369,6 +3416,10 @@ struct StockedChangelog {
             ]
         ),
         // ── 0.2.37 — Build 138 (June 2026) ──────────────────────────────────────
+
+    ]
+
+    private static let developmentVersions10: [ChangelogVersion] = [
         ChangelogVersion(
             version: "0.2.37",
             buildDate: "Build 138 · June 2026",
@@ -3714,6 +3765,10 @@ struct StockedChangelog {
             ]
         ),
         // ── 0.2.5 — Build 106 (June 2026) ───────────────────────────────────────
+
+    ]
+
+    private static let developmentVersions11: [ChangelogVersion] = [
         ChangelogVersion(
             version: "0.2.5",
             buildDate: "Build 106 · June 2026",
@@ -4200,6 +4255,10 @@ struct StockedChangelog {
             ]
         ),
         // ── 0.1.5.9 — Build 60 (June 2026) ──────────────────────────────────────
+
+    ]
+
+    private static let developmentVersions12: [ChangelogVersion] = [
         ChangelogVersion(
             version: "0.1.5.9",
             buildDate: "Build 60 · June 2026",

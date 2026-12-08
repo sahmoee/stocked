@@ -9,13 +9,15 @@ struct SettingsPageView: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.stockedMotion) private var motion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @AppStorage(StockedAIPrivacy.kitchenKey) private var kitchenCloudAI = false
+    @AppStorage(StockedAIPrivacy.receiptTextKey) private var receiptCloudAI = false
 
     var onClose: (() -> Void)? = nil
     var onBack: (() -> Void)? = nil
 
     // ── Accordion state — one section open at a time ────────────────
     private enum SettingsSection: String, CaseIterable {
-        case appearance, cooking, kitchen, interaction, notifications, dataStorage, account, help, testing
+        case appearance, cooking, kitchen, interaction, notifications, aiPrivacy, dataStorage, account, help, testing
     }
     // Accordions start closed and remain mutually exclusive: opening one closes another.
     @State private var expanded: SettingsSection? = nil
@@ -69,6 +71,17 @@ struct SettingsPageView: View {
                                        title: "Household",
                                        subtitle: session.householdCode.isEmpty ? "Share your pantry with family" : "Sharing · Code \(session.householdCode)") {
                         activeSheet = .household
+                    }
+                    accordion(.aiPrivacy, icon: "lock.shield", tint: Color.stockedInfo,
+                              title: "AI & Privacy", subtitle: kitchenCloudAI || receiptCloudAI ? "Cloud processing enabled for selected features" : "Cloud processing is off") {
+                        Toggle("Cloud AI for kitchen tools", isOn: $kitchenCloudAI).tint(session.accentColor)
+                        Text("When you use AI recipe or inventory tools, their text and relevant kitchen details may go to the Stocked service and its AI provider. Leave off to use available on-device tools.")
+                            .scaledFont(12).foregroundStyle(session.themeSecondaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Toggle("Cloud AI for receipt text", isOn: $receiptCloudAI).tint(session.accentColor)
+                        Text("If on-device receipt reading cannot help, Stocked may send selected receipt item text to its AI provider. Receipt images stay on this device.")
+                            .scaledFont(12).foregroundStyle(session.themeSecondaryText)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     accordion(.dataStorage, icon: "internaldrive.fill", tint: session.themeContrastAccent,
                               title: "Data & Storage", subtitle: "Backups, transfer, and erasing") {

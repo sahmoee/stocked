@@ -14,6 +14,7 @@ struct AIInventoryAssistantView: View {
     @Environment(\.stockedDismiss) var stockedDismiss
     private func close() { if let stockedDismiss { stockedDismiss() } else { dismiss() } }
 
+    @AppStorage(StockedAIPrivacy.kitchenKey) private var kitchenCloudAI = false
     @State private var request: String = ""
     @State private var parser = InventoryIntentParser()
     // Identity-driven sheet payload — .sheet(item:) can't race the way a separate Bool +
@@ -56,8 +57,8 @@ struct AIInventoryAssistantView: View {
                         examplesBlock
                         askButton
                         scanSection   // #FB4 — whole-inventory AI scan
-                        if !InventoryIntentParser.isAvailable {
-                            Text("This needs an internet connection and the recipe service set up.")
+                        if !kitchenCloudAI {
+                            Text("Kitchen Cloud AI is off. Standard changes and scans stay on this device.")
                                 .scaledFont(12).foregroundStyle(session.themeTextColor.opacity(0.7))
                         }
                     }
@@ -117,7 +118,7 @@ struct AIInventoryAssistantView: View {
                 .background(RoundedRectangle(cornerRadius: 12).fill(fieldBg))
             }
             .buttonStyle(.plain)
-            .disabled(scanner.isScanning || !AIInventoryScanner.isAvailable)
+            .disabled(scanner.isScanning)
 
             if let err = scanner.lastError {
                 Text(err).scaledFont(12.5).foregroundStyle(Color.stockedWarningInk)
@@ -217,7 +218,7 @@ struct AIInventoryAssistantView: View {
     }
 
     private var canAsk: Bool {
-        request.trimmingCharacters(in: .whitespacesAndNewlines).count >= 3 && InventoryIntentParser.isAvailable
+        request.trimmingCharacters(in: .whitespacesAndNewlines).count >= 3
     }
 
     private func ask() async {
