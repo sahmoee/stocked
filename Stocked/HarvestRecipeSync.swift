@@ -185,13 +185,7 @@ final class HarvestRecipeSync {
             let firstPageUnchanged = pageDigest != nil && catalogueCount > 0
                 && UserDefaults.standard.string(forKey: firstPageDigestKey) == pageDigest
             let (imports, next) = try await Task.detached(priority: .utility) {
-                let decoded = try JSONDecoder().decode(HarvestWireResponse.self, from: data)
-                let next = try RecipeCataloguePaging.next(current: cursor, complete: decoded.complete, next: decoded.nextCursor)
-                let imports = decoded.recipes.compactMap { recipe -> HarvestImport? in
-                    guard let entry = recipe.toDatabaseEntry(workerBase: base) else { return nil }
-                    return HarvestImport(entry: entry, importedAt: recipe.importDate)
-                }
-                return (imports, next)
+                try HarvestCataloguePage.decode(data, workerBase: base, cursor: cursor)
             }.value
             let entries = imports.map(\.entry)
             try Task.checkCancellation()
@@ -252,7 +246,20 @@ nonisolated private struct HarvestWireIngredient: Decodable, Sendable {
     var amount: String = ""
 }
 
-nonisolated private struct HarvestImport: Sendable {
+/// Shared by the network import and the offline compatibility tests.
+nonisolated enum HarvestCataloguePage {
+    static func decode(_ data: Data, workerBase: String, cursor: String?) throws -> ([HarvestImport], String?) {
+        let decoded = try JSONDecoder().decode(HarvestWireResponse.self, from: data)
+        let next = try RecipeCataloguePaging.next(current: cursor, complete: decoded.complete, next: decoded.nextCursor)
+        let imports = decoded.recipes.compactMap { recipe -> HarvestImport? in
+            guard let entry = recipe.toDatabaseEntry(workerBase: workerBase) else { return nil }
+            return HarvestImport(entry: entry, importedAt: recipe.importDate)
+        }
+        return (imports, next)
+    }
+}
+
+nonisolated struct HarvestImport: Sendable {
     var entry: RecipeDatabaseEntry
     var importedAt: Date
 }
@@ -280,6 +287,7 @@ nonisolated private struct HarvestWireRecipe: Decodable, Sendable {
     var servings: Int?
     var prepTime: String?
     var cookTime: String?
+    var totalTime: String?
 
     var importDate: Date {
         for value in [importedAt, storedAt].compactMap({ $0 }) {
@@ -338,9 +346,13 @@ nonisolated private struct HarvestWireRecipe: Decodable, Sendable {
             ?? "Personal recipe"
 
         let cuisineValue = cuisine?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        var tagList = tags ?? []
-        if !cuisineValue.isEmpty { tagList.append(cuisineValue) }
-        tagList = Array(Set(tagList.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }))
+        let cleanCategories = (categories ?? [])
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        var seenTags = Set<String>()
+        let tagList = ((tags ?? []) + cleanCategories + [cuisineValue])
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && seenTags.insert($0.lowercased()).inserted }
 
         return RecipeDatabaseEntry(
             // Stable across re-syncs. When the Mac id is already a UUID we keep it; when it
@@ -356,9 +368,9 @@ nonisolated private struct HarvestWireRecipe: Decodable, Sendable {
             sourceName:  source,
             prepTime:    prepTime ?? "",
             cookTime:    cookTime ?? "",
-            totalTime:   "",
+            totalTime:   totalTime ?? "",
             servings:    servings.map(String.init) ?? "",
-            category:    categories?.first ?? tagList.first ?? "",
+            category:    cleanCategories.first ?? tagList.first ?? "",
             cuisine:     cuisineValue,
             tags:        tagList,
             ingredients: ingredientLines,
