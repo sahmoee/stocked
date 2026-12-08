@@ -287,8 +287,11 @@ extension GuestDataStore {
         }
         if touched > 0 {
             withAnimation { inventoryItems = list }
-            RetailEnrichmentMaintenance.enqueueInventoryItems(
-                ids: updates.filter(\.isConfirmed).map(\.itemID), store: self)
+            // Applying a local AI suggestion does not itself opt into a network lookup.
+            if StockedAIPrivacy.allows(.kitchen) {
+                RetailEnrichmentMaintenance.enqueueInventoryItems(
+                    ids: updates.filter(\.isConfirmed).map(\.itemID), store: self)
+            }
         }
         return touched
     }

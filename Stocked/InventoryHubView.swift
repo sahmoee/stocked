@@ -99,8 +99,6 @@ struct InventoryHubView: View {
     @State private var seeding = false
     @State private var showAddItem = false
     @State private var showAIAssistant = false
-    @AppStorage("stocked.aiKitchenNotified") private var aiKitchenNotified = false
-    @State private var showAIKitchenNotifyAlert = false
     // Weekly plan strip (mirrors the full Inventory list) — tap opens the day's planner.
     @State private var plannerDayIndex: Int? = nil
     @State private var planToast: String? = nil
@@ -360,8 +358,7 @@ struct InventoryHubView: View {
 
     private var referenceAI: some View {
         Button {
-            aiKitchenNotified = true
-            showAIKitchenNotifyAlert = true
+            showAIAssistant = true
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: "sparkles")
@@ -371,10 +368,10 @@ struct InventoryHubView: View {
                     .overlay(Circle().stroke(referenceGold, lineWidth: 1))
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Organize with Stocked AI").font(.stockedSerif(14 * referenceScale, weight: .semibold, relativeTo: .headline))
-                    Text("Sort and tidy your kitchen for you.").font(.stockedSerif(11 * referenceScale, relativeTo: .caption))
+                    Text("Scan your kitchen and review suggested changes.").font(.stockedSerif(11 * referenceScale, relativeTo: .caption))
                 }
                 Spacer(minLength: 0)
-                Text(aiKitchenNotified ? "You're in!" : "Notify me")
+                Text("Open")
                     .font(.stockedSerif(12 * referenceScale, weight: .semibold, relativeTo: .subheadline))
                     .foregroundStyle(session.isDarkMode ? Color.stockedCharcoal : .stockedWhite)
                     .padding(.horizontal, 12).padding(.vertical, 8)
@@ -386,13 +383,10 @@ struct InventoryHubView: View {
             .stockedPastelCard(fill: StockedPastel.oat(session.isDarkMode), radius: 15)
         }
         .buttonStyle(.plain)
-        .alert("You're on the list!", isPresented: $showAIKitchenNotifyAlert) {
-            Button("Got it", role: .cancel) {}
-        } message: {
-            Text("We'll let you know when Stocked AI is ready to organize your kitchen.")
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(aiKitchenNotified ? "Organize with Stocked AI, you're on the list" : "Organize with Stocked AI, notify me")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Organize with Stocked AI")
+        .accessibilityHint("Opens Inventory Assistant. Nothing changes until you approve.")
+        .accessibilityIdentifier("stocked.inventory.openAssistant")
     }
 
     @ViewBuilder
