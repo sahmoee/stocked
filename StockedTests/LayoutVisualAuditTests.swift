@@ -432,9 +432,25 @@ final class LayoutVisualAuditTests: XCTestCase {
         if expectPartialSheet {
             let controller = try XCTUnwrap(hosting.presentedViewController?.presentationController)
             let frame = controller.frameOfPresentedViewInContainerView
-            let bounds = try XCTUnwrap(controller.containerView?.bounds)
-            XCTAssertGreaterThan(frame.width, 200, "Settings must have rendered")
-            XCTAssertGreaterThan(frame.height, 200, "Settings must have rendered")
+            let container = try XCTUnwrap(controller.containerView)
+            let presented = try XCTUnwrap(controller.presentedView)
+            let bounds = container.bounds
+            // The final detent can be configured before its slide-in finishes.
+            // Wait for the visible sheet, not only for the destination geometry.
+            let deadline = Date().addingTimeInterval(6)
+            var visible = CGRect.null
+            repeat {
+                try await Task.sleep(for: .milliseconds(100))
+                let sheetLayer = presented.layer.presentation() ?? presented.layer
+                let containerLayer = container.layer.presentation() ?? container.layer
+                visible = sheetLayer.convert(sheetLayer.bounds, to: containerLayer).intersection(bounds)
+            } while (visible.isNull || visible.height < frame.height * 0.90
+                        || visible.width < frame.width * 0.90) && Date() < deadline
+            XCTAssertFalse(visible.isNull, "Settings must be visible")
+            XCTAssertGreaterThan(visible.width, 200, "Settings must have rendered")
+            XCTAssertGreaterThan(visible.height, 200, "Settings must have rendered")
+            XCTAssertGreaterThanOrEqual(visible.height, frame.height * 0.90,
+                                        "Settings must finish sliding into view")
             XCTAssertTrue(frame.height + 20 < bounds.height || frame.width + 20 < bounds.width,
                           "The Settings sheet must leave the source screen visible")
         }
