@@ -5,6 +5,28 @@ import XCTest
 final class HarvestCatalogueCompatibilityTests: XCTestCase {
     private let worker = "https://worker.example.test"
 
+    func testApprovedRouteUsesNoBundledKeyAndPreservesOpaqueCursor() throws {
+        let origin = try XCTUnwrap(URL(string: worker))
+        let cursor = "T +=?/cursor"
+        let request = try XCTUnwrap(HarvestCatalogueRequest.make(
+            origin: origin, legacyBase: origin, mode: .approved, cursor: cursor, legacyKey: "synthetic-not-a-secret"
+        ))
+        let url = try XCTUnwrap(request.url)
+        XCTAssertEqual(url.path, "/stocked/harvest/approved-recipes")
+        XCTAssertNil(request.value(forHTTPHeaderField: "X-Stocked-Key"))
+        XCTAssertEqual(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems, [
+            URLQueryItem(name: "pageSize", value: "100"), URLQueryItem(name: "cursor", value: cursor)
+        ])
+        XCTAssertNil(HarvestCatalogueRequest.make(
+            origin: origin, legacyBase: origin, mode: .legacy, cursor: nil, legacyKey: nil
+        ))
+        let legacyRequest = try XCTUnwrap(HarvestCatalogueRequest.make(
+            origin: origin, legacyBase: origin, mode: .legacy, cursor: nil, legacyKey: "synthetic-not-a-secret"
+        ))
+        XCTAssertEqual(legacyRequest.url?.path, "/harvest/recipes")
+        XCTAssertEqual(legacyRequest.value(forHTTPHeaderField: "X-Stocked-Key"), "synthetic-not-a-secret")
+    }
+
     func testApprovedMacRecipeRetainsDistinctTimesAndAllCategoriesInFinder() throws {
         let json = """
         {"complete":false,"nextCursor":"next-page","recipes":[{

@@ -5,18 +5,9 @@
 //
 // iOS treats that catalogue as read-only; private saves never write to it.
 //
-// The Worker exposes them back to every device:
-//
-//   GET  /harvest/recipes        — { version, updatedAt, count, recipes:[…] }, 10-min edge cache
-//   GET  /harvest/img/<id>.jpg   — the cached image, 30-day edge cache
-//
-// Until now iOS never adopted those two GET routes — recipes the Mac approved reached the
-// Worker and stopped there. This client closes that gap: it pulls /harvest/recipes on launch,
-// on every foreground, and on a 15-minute timer (the Worker edge-caches for 10 minutes, so a
-// tighter cadence would just re-read the same cache), then folds each recipe into the on-device
-// `RecipeDatabase` — the single pool that powers Discover's offline seed, recipe search, the
-// mood finder and cook ranking. Same `X-Stocked-Key` header as every other Worker call, so no
-// new credential. The paginated route walks actual records, independently of the flat index.
+// The shared catalogue uses the Worker’s bounded, keyless read of explicitly approved rows.
+// A separate compatibility switch can opt a development installation into the legacy keyed route.
+// Both fold rows into the on-device RecipeDatabase; private saves never write to the catalogue.
 //
 // Everything here degrades silently. A harvest recipe that never arrives is a recipe the user
 // simply doesn't see yet — never an error surfaced in the kitchen.
@@ -41,14 +32,16 @@ final class HarvestRecipeSync {
     /// hammer the route. A launch/foreground within this window of the last sync is skipped.
     private let minForegroundGap: TimeInterval = 5 * 60
 
-    private let lastSyncKey = "harvestRecipeSyncLastAt_v1"
-    private let cursorKey = "harvestRecipeSyncCursor_v2"
-    private let completedKey = "harvestRecipeCatalogueCompleted_v2"
-    private let cachedCountKey = "harvestRecipeCatalogueCachedCount_v1"
-    /// SHA-256 of the last first-page body that was fully ingested. An identical body is not
-    /// re-written to the catalogue or re-announced; the cursor/completion bookkeeping still runs.
-    /// Change the key when recipe mapping changes so unchanged server bytes refresh old local rows.
-    private let firstPageDigestKey = "harvestRecipeFirstPageDigest_v2"
+    private let readMode: HarvestCatalogueRequest.Mode
+    private var keyspace: String { readMode == .approved ? "_approved_v1" : "_v2" }
+    private var lastSyncKey: String { "harvestRecipeSyncLastAt" + (readMode == .legacy ? "_v1" : keyspace) }
+    private var cursorKey: String { "harvestRecipeSyncCursor" + keyspace }
+    private var completedKey: String { "harvestRecipeCatalogueCompleted" + keyspace }
+    private var cachedCountKey: String {
+        "harvestRecipeCatalogueCachedCount" + (readMode == .legacy ? "_v1" : keyspace)
+    }
+    /// Version both the source and mapping: a legacy cursor/digest is not valid on the approved route.
+    private var firstPageDigestKey: String { "harvestRecipeFirstPageDigest" + keyspace }
     var catalogueCount: Int
     var refreshingCatalogue = false
     var catalogueError = false
@@ -62,6 +55,10 @@ final class HarvestRecipeSync {
 
     private init() {
         let defaults = UserDefaults.standard
+        let legacyEnabled = Bundle.main.object(forInfoDictionaryKey: "StockedUseLegacyHarvestCatalogue") as? Bool == true
+        self.readMode = legacyEnabled ? .legacy : .approved
+        catalogueCount = 0
+        catalogueComplete = false
         catalogueCount = defaults.integer(forKey: cachedCountKey)
         catalogueComplete = defaults.double(forKey: completedKey) > 0
         // Show the persisted count on the first frame, then cheaply reconcile it with the
@@ -161,22 +158,18 @@ final class HarvestRecipeSync {
 
     private func performFetch() async -> Int {
         lastPageSucceeded = false
-        guard StockedUnifiedWorker.isConfigured,
-              !BuildConfig.stockedWorkerKey.isEmpty,
-              ConnectivityMonitor.isOnlineFlag,
-              let url = StockedUnifiedWorker.url("harvest/recipes") else { return 0 }
+        guard StockedUnifiedWorker.isConfigured, ConnectivityMonitor.isOnlineFlag,
+              let origin = URL(string: StockedUnifiedWorker.baseURLString) else { return 0 }
 
         var ingested = 0
         do {
           for _ in 0..<4 {
             try Task.checkCancellation()
             let cursor = UserDefaults.standard.string(forKey: cursorKey)
-            var parts = URLComponents(url: url, resolvingAgainstBaseURL: false)!
-            parts.queryItems = [URLQueryItem(name: "pageSize", value: "100")]
-            if let cursor { parts.queryItems?.append(URLQueryItem(name: "cursor", value: cursor)) }
-            var request = URLRequest(url: parts.url!)
-            BuildConfig.authorizeWorkerRequest(&request)
-            request.timeoutInterval = 20
+            guard let request = HarvestCatalogueRequest.make(
+                origin: origin, legacyBase: StockedUnifiedWorker.baseURL, mode: readMode,
+                cursor: cursor, legacyKey: readMode == .legacy ? BuildConfig.stockedWorkerKey : nil
+            ) else { return 0 }
             let (data, response) = try await URLSession.stocked.data(for: request)
             guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { throw URLError(.badServerResponse) }
 
@@ -206,7 +199,9 @@ final class HarvestRecipeSync {
                 let activity = imports
                     .filter { insertedIDs.contains($0.entry.id) }
                     .map { (id: $0.entry.id, title: $0.entry.title, importedAt: $0.importedAt) }
-                await HouseholdSync.shared.logStockedMacImports(activity)
+                if readMode == .legacy {
+                    await HouseholdSync.shared.logStockedMacImports(activity)
+                }
             }
             if let next { UserDefaults.standard.set(next, forKey: cursorKey) }
             else {
@@ -228,6 +223,32 @@ final class HarvestRecipeSync {
             Log.data.error("Harvest sync failed: \(error.localizedDescription, privacy: .public)")
             return 0
         }
+    }
+}
+
+nonisolated enum HarvestCatalogueRequest {
+    enum Mode: Sendable { case approved, legacy }
+
+    static func make(origin: URL, legacyBase: URL?, mode: Mode, cursor: String?, legacyKey: String?) -> URLRequest? {
+        var parts: URLComponents?
+        switch mode {
+        case .approved:
+            let endpoint = origin.appendingPathComponent("stocked/harvest/approved-recipes")
+            parts = URLComponents(url: endpoint, resolvingAgainstBaseURL: false)
+        case .legacy:
+            guard let legacyBase, let legacyKey, !legacyKey.isEmpty else { return nil }
+            let endpoint = legacyBase.appendingPathComponent("harvest/recipes")
+            parts = URLComponents(url: endpoint, resolvingAgainstBaseURL: false)
+        }
+        guard var components = parts, components.scheme == "https", components.host != nil,
+              components.user == nil, components.password == nil, components.fragment == nil else { return nil }
+        components.queryItems = [URLQueryItem(name: "pageSize", value: "100")]
+        if let cursor { components.queryItems?.append(URLQueryItem(name: "cursor", value: cursor)) }
+        guard let url = components.url else { return nil }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 20
+        if mode == .legacy, let legacyKey { request.setValue(legacyKey, forHTTPHeaderField: "X-Stocked-Key") }
+        return request
     }
 }
 
