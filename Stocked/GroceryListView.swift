@@ -62,6 +62,7 @@ enum GrocerySheet: Identifiable {
 
 struct GroceryListView: View {
     @Environment(AppSession.self) var session
+    @Environment(\.quickMenuCallbacks) private var quickMenu
     @Environment(\.stockedMotion) private var motion
     @Environment(\.stockedLayout) private var layoutMetrics
     @State private var newItem      = ""
@@ -598,7 +599,8 @@ struct GroceryListView: View {
             Button(groupByStore ? "Group by Aisle" : "Group by Store") { groupByStore.toggle() }
             Button("Shopping at \(session.preferredStore) — Change Store") { grocerySheet = .storePicker }
             Button("Share List") { prepareShare() }
-            Button("Scan a List") { grocerySheet = .scanList }
+            Button("Scan a Shopping List") { grocerySheet = .scanList }
+            Button("Scan a Receipt") { quickMenu.onScanReceipt() }
             Button("Export to Reminders…") { grocerySheet = .remindersExport }
             Button("Community Prices") { grocerySheet = .communityPrices }
             if store.groceryItems.contains(where: { $0.isChecked }) {

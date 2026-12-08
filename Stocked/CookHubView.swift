@@ -510,7 +510,7 @@ struct CookNowHomeView: View {
                 .padding(.horizontal, 24)
             VStack(spacing: 8) {
                 primaryStateButton("Add Items") { quickMenu.onAddItems() }
-                secondaryStateButton("Scan Items") { quickMenu.onScanReceipt() }
+                secondaryStateButton("Scan Receipt") { quickMenu.onScanReceipt() }
                 secondaryStateButton("Browse Recipes") {
                     NotificationCenter.default.post(name: .stockedSwitchTab, object: StockedTab.recipes)
                 }
