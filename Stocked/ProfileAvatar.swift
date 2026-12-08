@@ -47,6 +47,7 @@ struct EditableProfileAvatar: View {
     @State private var showSkinTones = false
     @State private var photoItem: PhotosPickerItem? = nil
     @State private var showPhotoPicker = false
+    @State private var photoError: String?
 
     // Same chef-emoji matrix used by onboarding: three styles, six skin tones each.
     private let chefGrid: [[String]] = [
@@ -91,6 +92,8 @@ struct EditableProfileAvatar: View {
                                         Button {
                                             motion.animate(.selection, intent: .spatial) {
                                                 var p = session.guestStore.cookingProfile
+                                                photoItem = nil
+                                                photoError = nil
                                                 p.avatarEmoji = e
                                                 p.avatarPhotoData = nil   // emoji choice clears any photo
                                                 session.guestStore.cookingProfile = p
@@ -121,15 +124,26 @@ struct EditableProfileAvatar: View {
                     // under Swift 6 default main-actor isolation. A plain Button label is
                     // main-actor and works everywhere else optionRow is used.
                     Button {
+                        photoError = nil
                         showPhotoPicker = true
                     } label: {
                         optionRow(icon: "photo.on.rectangle", title: hasPhoto ? "Replace Photo" : "Add Your Own Photo")
                     }.buttonStyle(.plain)
 
+                    if photoItem != nil {
+                        ProgressView("Preparing photo").font(.caption)
+                    } else if let photoError {
+                        Label(photoError, systemImage: "exclamationmark.circle")
+                            .font(.caption)
+                            .foregroundStyle(session.themeTextColor)
+                    }
+
                     // Remove photo (only when one is set), reverting to the chef emoji.
                     if hasPhoto {
                         Button {
                             motion.animate(.selection, intent: .spatial) {
+                                photoItem = nil
+                                photoError = nil
                                 session.guestStore.cookingProfile.avatarPhotoData = nil
                                 showOptions = false
                             }
@@ -143,24 +157,39 @@ struct EditableProfileAvatar: View {
             }
         }
         .photosPicker(isPresented: $showPhotoPicker, selection: $photoItem, matching: .images)
-        .onChange(of: photoItem) { _, newItem in
-            guard let newItem else { return }
-            Task {
-                if let data = try? await newItem.loadTransferable(type: Data.self),
-                   let jpeg = await Task.detached(priority: .userInitiated, operation: {
-                       guard let img = ImageCache.downsample(data, maxDimension: 512)
-                               ?? UIImage(data: data) else { return nil as Data? }
-                       return img.downscaledJPEG(maxDimension: 512, quality: 0.8)
-                   }).value {
-                    await MainActor.run {
-                        motion.animate(.selection, intent: .spatial) {
-                            session.guestStore.cookingProfile.avatarPhotoData = jpeg
-                            showOptions = false
-                            showSkinTones = false
-                        }
-                    }
+        .task(id: photoItem) { [selection = photoItem] in
+            guard let selection, !Task.isCancelled, photoItem == selection else { return }
+            photoError = nil
+            defer {
+                if !Task.isCancelled, photoItem == selection { photoItem = nil }
+            }
+            guard let data = try? await selection.loadTransferable(type: Data.self) else {
+                if !Task.isCancelled, photoItem == selection {
+                    photoError = "Couldn’t read that photo. Try another one."
                 }
-                await MainActor.run { photoItem = nil }
+                return
+            }
+            guard !Task.isCancelled, photoItem == selection else { return }
+            let worker = Task.detached(priority: .userInitiated) {
+                guard !Task.isCancelled,
+                      let img = ImageCache.downsample(data, maxDimension: 512)
+                          ?? UIImage(data: data) else { return nil as Data? }
+                return img.downscaledJPEG(maxDimension: 512, quality: 0.8)
+            }
+            let jpeg = await withTaskCancellationHandler {
+                await worker.value
+            } onCancel: {
+                worker.cancel()
+            }
+            guard !Task.isCancelled, photoItem == selection else { return }
+            guard let jpeg else {
+                photoError = "Couldn’t prepare that photo. Try another one."
+                return
+            }
+            motion.animate(.selection, intent: .spatial) {
+                session.guestStore.cookingProfile.avatarPhotoData = jpeg
+                showOptions = false
+                showSkinTones = false
             }
         }
     }

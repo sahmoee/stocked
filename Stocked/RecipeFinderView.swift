@@ -24,37 +24,55 @@ import SwiftUI
   var webUnavailable = false
   var limit = 30
   private var request: Task<Void, Never>?
-  private var completedKey: String?
-  private var requestedKey: String?
-  private var requestedFilters: FinderFilters?
+  private var completedRequest: FinderRequestIdentity?
+  private var requestedIdentity: FinderRequestIdentity?
   private var webCache: WebRecipeFetcher.DiscoveryBatch?
   private var webKey = ""
   private var webAt = Date.distantPast
+
+  var canLoadMore: Bool { requestState.canLoadMore(visibleCount: hits.count) }
+  var loadingMore: Bool {
+    guard working, !hits.isEmpty, let completedRequest, let requestedIdentity else { return false }
+    return completedRequest.context == requestedIdentity.context && completedRequest.limit < requestedIdentity.limit
+  }
+
+  func loadMore(store: GuestDataStore) {
+    guard canLoadMore else { return }
+    limit += 30
+    refresh(store: store)
+  }
 
   func refresh(store: GuestDataStore, force: Bool = false) {
     guard store.hasCompletedInitialHydration else {
       _ = requestState.begin()
       return
     }
-    let key =
-      "\(ConnectivityMonitor.isOnlineFlag)|\(store.recipeRevision)|\(store.inventoryRevision)|\(store.pastMealsRevision)|\(RecipeDatabaseManager.shared.recipesVersion)|\(RecipeDatabaseManager.shared.catalogueRevision)|\(limit)|\(store.cookingProfile.allergens.sorted())"
-    if !force, requestState.phase == .ready, completedKey == key, completedFilters == flow.filters { return }
-    if !force, working, requestedKey == key, requestedFilters == flow.filters { return }
+    let filters = flow.filters
+    let limit = limit
+    let allergens = store.cookingProfile.allergens
+    let online = ConnectivityMonitor.isOnlineFlag
+    let identity = FinderRequestIdentity(
+      context: FinderResultContext(
+        filters: filters, exclusions: Set(allergens), online: online,
+        recipeRevision: store.recipeRevision, inventoryRevision: store.inventoryRevision,
+        historyRevision: store.pastMealsRevision,
+        databaseVersion: RecipeDatabaseManager.shared.recipesVersion,
+        catalogueRevision: RecipeDatabaseManager.shared.catalogueRevision),
+      limit: limit)
+    if !force, requestState.phase == .ready, completedRequest == identity { return }
+    if !force, working, requestedIdentity == identity { return }
     request?.cancel()
-    if requestedFilters != flow.filters {
+    // Keep cards in place when paging the same results, but never merge older
+    // cards into a new eligibility context (e.g. new food exclusions).
+    if !identity.canReuseVisibleResults(from: requestedIdentity, force: force) {
       hits = []
       alternatives = []
     }
-    requestedKey = key
-    requestedFilters = flow.filters
+    requestedIdentity = identity
     let current = requestState.begin()
-    let filters = flow.filters
-    let limit = limit
     let saved = store.userRecipes
     let history = store.pastMeals
     let inventory = store.inventoryItems
-    let allergens = store.cookingProfile.allergens
-    let online = ConnectivityMonitor.isOnlineFlag
     webUnavailable = false
     catalogueUnavailable = false
     let now = Date()
@@ -116,8 +134,7 @@ import SwiftUI
           webKey = searchKey
           webAt = Date()
         }
-        completedKey = key
-        completedFilters = filters
+        completedRequest = identity
         QARecorder.shared.record(
           .success, screen: "Recipe Results", label: "Recipe search completed",
           detail:
@@ -166,7 +183,6 @@ import SwiftUI
     request = nil
     if working { requestState.cancel() }
   }
-  private var completedFilters: FinderFilters?
 }
 
 struct RecipeFinderView: View {
@@ -541,11 +557,11 @@ struct RecipeFinderView: View {
               card(hit)
             }.buttonStyle(.plain)
         }
-        if model.canReportCount && model.hits.count < model.count {
-          primary("Load more recipes") {
-            model.limit += 30
-            model.refresh(store: session.guestStore)
-          }
+        if model.loadingMore {
+          ProgressView("Loading more recipes")
+            .frame(maxWidth: .infinity, minHeight: layoutMetrics.minimumControlHeight)
+        } else if model.canLoadMore {
+          primary("Load more recipes") { model.loadMore(store: session.guestStore) }
         }
       }
     }

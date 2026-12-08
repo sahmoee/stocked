@@ -2,6 +2,47 @@ import XCTest
 @testable import Stocked
 
 final class RecipeFinderIntegrationTests: XCTestCase {
+    func testFinderPagingWaitsForReadyAndStopsAtLastVisibleResult() {
+        var state = FinderRequestState()
+        XCTAssertFalse(state.canLoadMore(visibleCount: 0))
+        let initial = state.begin()
+        XCTAssertTrue(state.preview(initial, count: 70))
+        XCTAssertFalse(state.canLoadMore(visibleCount: 30))
+        XCTAssertTrue(state.complete(initial, count: 70))
+        XCTAssertTrue(state.canLoadMore(visibleCount: 30))
+        XCTAssertFalse(state.canLoadMore(visibleCount: 70))
+        XCTAssertFalse(state.canLoadMore(visibleCount: 0))
+
+        let paging = state.begin()
+        XCTAssertFalse(state.canLoadMore(visibleCount: 30))
+        XCTAssertFalse(state.complete(initial, count: 90))
+        XCTAssertTrue(state.complete(paging, count: 70))
+        XCTAssertTrue(state.canLoadMore(visibleCount: 60))
+        XCTAssertFalse(state.canLoadMore(visibleCount: 70))
+    }
+
+    func testFinderReusePreservesPagingButNotChangedEligibility() {
+        let context = FinderResultContext(
+            filters: FinderFilters(), exclusions: [], online: true,
+            recipeRevision: 1, inventoryRevision: 1, historyRevision: 1,
+            databaseVersion: 1, catalogueRevision: 1)
+        let initial = FinderRequestIdentity(context: context, limit: 30)
+        var next = initial
+        next.limit = 60
+        XCTAssertNotEqual(initial, next)
+        XCTAssertTrue(next.canReuseVisibleResults(from: initial))
+        XCTAssertFalse(next.canReuseVisibleResults(from: initial, force: true))
+        XCTAssertFalse(next.canReuseVisibleResults(from: nil))
+        next.context.exclusions.insert("peanut")
+        XCTAssertFalse(next.canReuseVisibleResults(from: initial))
+        next.context = context
+        next.context.inventoryRevision += 1
+        XCTAssertFalse(next.canReuseVisibleResults(from: initial))
+        next.context = context
+        next.context.filters.query = "new search"
+        XCTAssertFalse(next.canReuseVisibleResults(from: initial))
+    }
+
     func testLegacyHarvestRequiresExplicitCollectionReview() throws {
         var harvested = UserRecipe(title: "Auto-harvested")
         harvested.sourceURL = "https://example.org/recipe"

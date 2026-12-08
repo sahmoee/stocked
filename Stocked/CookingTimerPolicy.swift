@@ -8,7 +8,8 @@ nonisolated enum CookingTimerPolicy {
     private static let fractions: [Character: Double] = ["½": 0.5, "⅓": 1.0 / 3, "⅔": 2.0 / 3, "¼": 0.25, "¾": 0.75, "⅛": 0.125, "⅜": 0.375, "⅝": 0.625, "⅞": 0.875]
     private static let words: [String: Double] = ["one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "half": 0.5, "quarter": 0.25]
     // Compiled once, not once per instruction row/body evaluation.
-    private static let pattern = try! NSRegularExpression(pattern: #"(?<![\p{L}\d./−-])((?:\d+\s+\d+/\d+|\d+/\d+|\d+(?:\.\d+)?[½⅓⅔¼¾⅛⅜⅝⅞]?|[½⅓⅔¼¾⅛⅜⅝⅞]|one|two|three|four|five|six|half|quarter))(?:\s*(?:–|—|-|to)\s*((?:\d+(?:\.\d+)?|one|two|three|four|five|six)))?\s*(hours?|hrs?|minutes?|mins?|seconds?|secs?)\b"#, options: .caseInsensitive)
+    private static let amountPattern = #"(?:\d+\s+\d+/\d+|\d+/\d+|\d+(?:\.\d+)?[½⅓⅔¼¾⅛⅜⅝⅞]?|[½⅓⅔¼¾⅛⅜⅝⅞]|one|two|three|four|five|six|half|quarter)"#
+    private static let pattern = try! NSRegularExpression(pattern: #"(?<![\p{L}\d./−-])(\#(amountPattern))(?:\s*(?:–|—|-|to)\s*(\#(amountPattern)))?\s*(hours?|hrs?|minutes?|mins?|seconds?|secs?)\b"#, options: .caseInsensitive)
 
     /// The first duration group is the timer. Adjacent smaller units form one group;
     /// separate actions ("bake 30 minutes, cool 10 minutes") are never silently added.

@@ -20,6 +20,9 @@ struct GlobalSearchView: View {
     @State private var selectedFood: IngredientEntry?
     @State private var selectedTool: ToolboxTool?
 
+    // Drive search and its empty state from the same normalized text.
+    private var effectiveQuery: String { GlobalSearchEngine.normalizedQuery(query) }
+    private var isSearching: Bool { search.isSearchingLocal || search.isSearchingOnline }
     private var store: GuestDataStore { session.guestStore }
     private var localResults: [SearchResult] { search.localResults }
     private var onlineResults: [OnlineRecipe] { search.onlineResults }
@@ -190,9 +193,10 @@ struct GlobalSearchView: View {
                 HStack(spacing: 12) {
                     StockedSearchField(text: $query, prompt: "Search your kitchen…", focus: $focused)
                         .onSubmit { recordRecent(query) }
-                    if search.isSearchingLocal || search.isSearchingOnline {
+                    if isSearching {
                         ProgressView().tint(session.accentColor)
                             .accessibilityLabel("Searching")
+                            .accessibilityHidden(allResults.isEmpty)
                     }
                     Button("Cancel") {
                         focused = false                       // dismiss the keyboard first
@@ -216,7 +220,7 @@ struct GlobalSearchView: View {
                 }
 
                 // Section label
-                if !query.isEmpty {
+                if !effectiveQuery.isEmpty && (!isSearching || !allResults.isEmpty) {
                     HStack {
                         Text("\(allResults.count) shown\(search.hasStructuredQuery ? " · filtered" : "")")
                             .scaledFont(11, weight: .semibold)
@@ -225,15 +229,15 @@ struct GlobalSearchView: View {
                     }.padding(.horizontal, 20).padding(.bottom, 4)
                 }
 
-                if query.isEmpty && !recentSearches.isEmpty {
+                if effectiveQuery.isEmpty && !recentSearches.isEmpty {
                     recentSearchesSection
                 }
 
-                if allResults.isEmpty && !query.isEmpty {
+                if allResults.isEmpty && !effectiveQuery.isEmpty {
                     VStack(spacing: 12) {
                         Image(systemName: "magnifyingglass").scaledFont(32)
                             .foregroundStyle(session.themeTextColor.opacity(0.2))
-                        Text(search.isSearchingLocal || search.isSearchingOnline ? "Searching your kitchen…" : "No results for \"\(query)\"")
+                        Text(emptyResultsTitle)
                             .scaledFont(15, weight: .semibold, design: .serif)
                             .foregroundStyle(session.themeTextColor)
                         if let suggestion = didYouMean {
@@ -247,7 +251,7 @@ struct GlobalSearchView: View {
                                         .foregroundStyle(session.themeSecondaryText)
                                 }
                             }.buttonStyle(.plain)
-                        } else {
+                        } else if !isSearching {
                             Text("Try: \"quick chicken\", \"no dairy pasta\", \"Indian breakfast\"")
                                 .scaledFont(13).foregroundStyle(session.themeSecondaryText)
                                 .multilineTextAlignment(.center)
@@ -279,7 +283,7 @@ struct GlobalSearchView: View {
         }
         .onAppear { search.activate(store: store, query: query) }
         .onDisappear { search.stop() }
-        .onChange(of: query) { _, value in search.updateQuery(value) }
+        .onChange(of: effectiveQuery) { _, _ in search.updateQuery(query) }
         .onChange(of: NetworkMonitor.shared.isOnline) { _, _ in search.connectivityChanged() }
         .presentationDetents([.large])
         .stockedSheet(item: $selectedOnline) { recipe in
@@ -301,6 +305,12 @@ struct GlobalSearchView: View {
                     }
             }.environment(session).stockedPresentationSurface()
         }
+    }
+
+    private var emptyResultsTitle: String {
+        if search.isSearchingLocal { return "Searching your kitchen…" }
+        if search.isSearchingOnline { return "Searching online recipes…" }
+        return "No results for \"\(query.trimmingCharacters(in: .whitespacesAndNewlines))\""
     }
 
     /// Dismiss the search sheet and switch to the given tab (used when a tapped result lives

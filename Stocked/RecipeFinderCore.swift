@@ -1,6 +1,26 @@
 import Foundation
 
 /// Generation-gated loading state: cancelled or older queries cannot replace newer results.
+nonisolated struct FinderResultContext: Equatable, Sendable {
+    var filters: FinderFilters
+    var exclusions: Set<String>
+    var online: Bool
+    var recipeRevision: Int
+    var inventoryRevision: Int
+    var historyRevision: Int
+    var databaseVersion: UInt64
+    var catalogueRevision: UInt64
+}
+
+nonisolated struct FinderRequestIdentity: Equatable, Sendable {
+    var context: FinderResultContext
+    var limit: Int
+
+    func canReuseVisibleResults(from previous: Self?, force: Bool = false) -> Bool {
+        !force && previous?.context == context
+    }
+}
+
 nonisolated struct FinderRequestState: Equatable, Sendable {
     enum Phase: Equatable, Sendable { case idle, loading, ready, failed }
     private(set) var phase: Phase = .idle
@@ -14,6 +34,9 @@ nonisolated struct FinderRequestState: Equatable, Sendable {
     var isBlocking: Bool { phase == .loading && !hasPreview }
     func canReportCount(catalogueLoading: Bool, query: String) -> Bool {
         phase == .ready || (phase == .loading && hasPreview)
+    }
+    func canLoadMore(visibleCount: Int) -> Bool {
+        phase == .ready && visibleCount > 0 && visibleCount < count
     }
     mutating func begin() -> Int { generation &+= 1; count = 0; hasPreview = false; phase = .loading; return generation }
     /// Partial counts are useful, provided the UI merges stable identities rather
