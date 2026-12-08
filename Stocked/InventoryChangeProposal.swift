@@ -673,7 +673,8 @@ extension GuestDataStore {
                     if let storeName = refresh.storeName, !storeName.isEmpty {
                         inventoryItems[index].storePurchasedAt = storeName
                     }
-                    if let brand = refresh.brand, !brand.isEmpty {
+                    let keepsManualBrand = inventoryItems[index].fieldProvenance?["brand"]?.sourceID == InventoryFormPolicy.manualBrandSourceID
+                    if !keepsManualBrand, let brand = refresh.brand, !brand.isEmpty {
                         inventoryItems[index].brand = brand
                     }
                     if inventoryItems[index].sizeAmount == nil,
@@ -687,7 +688,7 @@ extension GuestDataStore {
                     }
                     if !change.fieldProvenance.isEmpty {
                         var provenance = inventoryItems[index].fieldProvenance ?? [:]
-                        for (field, value) in change.fieldProvenance {
+                        for (field, value) in change.fieldProvenance where field != .brand || !keepsManualBrand {
                             if let current = provenance[field.rawValue],
                                current.badge.confidence > value.badge.confidence,
                                current.observedAt >= value.observedAt { continue }

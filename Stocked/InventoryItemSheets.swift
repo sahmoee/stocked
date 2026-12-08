@@ -28,6 +28,26 @@ private struct InventoryEditorUndoSurface: ViewModifier {
     }
 }
 
+private struct ManualInventoryBrandField: View {
+    @Environment(AppSession.self) private var session
+    @Binding var brand: String
+    let identifier: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Brand (Optional)")
+                .scaledFont(12, weight: .semibold)
+                .foregroundStyle(session.themeSecondaryText)
+            TextField("Brand name", text: $brand)
+                .scaledFont(15)
+                .foregroundStyle(session.themeTextColor)
+                .padding(.horizontal, 14).padding(.vertical, 11)
+                .stockedPastelCard(radius: StockedUI.cornerRadiusMd)
+                .accessibilityIdentifier(identifier)
+        }
+    }
+}
+
 struct EditItemSheet: View {
     @Environment(AppSession.self) var session
     @Environment(\.dismiss) var dismiss
@@ -49,6 +69,7 @@ struct EditItemSheet: View {
     @State private var subZone:     String
     @State private var showPhotoPicker = false
     @State private var editedName:    String
+    @State private var editedBrand: String
     @State private var isEditingName: Bool = false
     @FocusState private var nameFieldFocused: Bool
 
@@ -72,6 +93,7 @@ struct EditItemSheet: View {
         _category   = State(initialValue: item.customCategory ?? "")
         _subZone    = State(initialValue: item.subZone ?? "")
         _editedName = State(initialValue: item.name.displayNormalized)
+        _editedBrand = State(initialValue: item.brand ?? "")
     }
 
     private func close() {
@@ -229,19 +251,18 @@ struct EditItemSheet: View {
                     useOneControl
                         .padding(.horizontal, 20).padding(.bottom, 16)
 
+                    ManualInventoryBrandField(brand: $editedBrand, identifier: "inventory.edit.brand")
+                        .disabled(!HouseholdSync.shared.myCanEdit)
+                        .padding(.horizontal, 20).padding(.bottom, 14)
+
                     // Brand & price from the grocery catalog — hidden until data loads.
                     BrandPriceView(itemName: editedName, compact: false)
                         .padding(.horizontal, 20).padding(.bottom, 14)
 
-                    if item.brand != nil || item.nutrition != nil || !(item.productLabels ?? []).isEmpty {
+                    if item.barcode != nil || item.nutrition != nil || !(item.productLabels ?? []).isEmpty {
                         VStack(alignment: .leading, spacing: 10) {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
-                                    if let brand = item.brand, !brand.isEmpty {
-                                        Text(brand)
-                                            .scaledFont(13, weight: .semibold)
-                                            .foregroundStyle(session.themeTextColor)
-                                    }
                                     if let source = item.nutritionSource, !source.isEmpty {
                                         Text("Nutrition from \(source)")
                                             .scaledFont(10.5)
@@ -555,6 +576,14 @@ struct EditItemSheet: View {
                         updated.name = InventoryFormPolicy.mergeDraft(live: updated.name,
                             initial: initial.name.displayNormalized, draft: finalName)
                     }
+                    let brand = InventoryFormPolicy.normalizedBrand(editedBrand)
+                    if brand != InventoryFormPolicy.normalizedBrand(initial.brand) {
+                        updated.brand = brand
+                        var provenance = updated.fieldProvenance ?? [:]
+                        provenance["brand"] = FieldProvenance(sourceID: InventoryFormPolicy.manualBrandSourceID,
+                            sourceName: "Brand entered by you", badge: .userAdded)
+                        updated.fieldProvenance = provenance
+                    }
                     updated.level = InventoryFormPolicy.mergeDraft(live: updated.level,
                         initial: InventoryFormPolicy.editableFillLevel(initial.level), draft: level)
                     updated.storageCategory = InventoryFormPolicy.mergeDraft(live: updated.storageCategory,
@@ -644,6 +673,7 @@ struct AddItemSheet: View {
 
     // Step 1
     @State private var itemName:       String = ""
+    @State private var itemBrand = ""
     @State private var nameTouched:    Bool   = false   // inline validation (#9)
     @State private var zone:           String
     @State private var zoneManuallySelected = false
@@ -734,7 +764,7 @@ struct AddItemSheet: View {
                         .foregroundStyle(session.themeTextColor)
                     Spacer()
                     Button {
-                        if !name.isEmpty { confirmDiscard = true } else { close() }
+                        if !name.isEmpty || InventoryFormPolicy.normalizedBrand(itemBrand) != nil { confirmDiscard = true } else { close() }
                     } label: {
                         Image(systemName: "xmark")
                             .scaledFont(16, weight: .semibold)
@@ -837,7 +867,7 @@ struct AddItemSheet: View {
         }
         .animation(StockedMotion.ui(.navigation), value: step)
         // Overlay tap/swipe must not silently throw away a half-filled item.
-        .onChange(of: name.isEmpty, initial: true) { _, empty in
+        .onChange(of: name.isEmpty && InventoryFormPolicy.normalizedBrand(itemBrand) == nil, initial: true) { _, empty in
             OverlayDismissGuard.shared.interceptor = empty ? nil : { [confirm = $confirmDiscard] in
                 confirm.wrappedValue = true
             }
@@ -910,6 +940,9 @@ struct AddItemSheet: View {
                 }
             }.padding(.horizontal, 20)
             .animation(StockedMotion.ui(.standard, intent: .opacity), value: showNameError)
+
+            ManualInventoryBrandField(brand: $itemBrand, identifier: "inventory.add.brand")
+                .padding(.horizontal, 20)
 
             // Zone tabs
             VStack(alignment: .leading, spacing: 8) {
@@ -1321,6 +1354,7 @@ struct AddItemSheet: View {
             sizeAmount: hasAmount ? totalUnits : savedAmount,
             sizeUnit: savedUnit
         )
+        item.brand = InventoryFormPolicy.normalizedBrand(itemBrand)
         item.expirationDate   = hasExpiry ? expiryDate : nil
         if hasExpiry {
             let estimated = expiryDate == seededExpiry
@@ -1339,6 +1373,10 @@ struct AddItemSheet: View {
             badge: .userAdded,
             reason: "Added manually"
         )
+        if item.brand != nil {
+            proposal.fieldProvenance[.brand] = FieldProvenance(sourceID: InventoryFormPolicy.manualBrandSourceID,
+                sourceName: "Brand entered by you", badge: .userAdded)
+        }
         if let expirySource = item.fieldProvenance?["expiry"] {
             proposal.fieldProvenance[.expiry] = expirySource
         }

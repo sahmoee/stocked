@@ -3,6 +3,13 @@ import Foundation
 /// Pure draft rules shared by the native inventory forms and native regression checks.
 /// These repair presentation values only; opening an editor never writes to the store.
 nonisolated enum InventoryFormPolicy {
+    static let manualBrandSourceID = "manual-brand"
+
+    static func normalizedBrand(_ input: String?) -> String? {
+        guard let clean = input?.trimmingCharacters(in: .whitespacesAndNewlines), !clean.isEmpty else { return nil }
+        return clean
+    }
+
     static func normalizedName(_ value: String) -> String {
         value.trimmingCharacters(in: .whitespacesAndNewlines)
     }

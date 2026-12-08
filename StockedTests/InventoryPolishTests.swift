@@ -2,6 +2,31 @@ import XCTest
 @testable import Stocked
 
 final class InventoryPolishTests: XCTestCase {
+    func testOptionalManualBrandTrimsWithoutChangingLabelSpelling() {
+        XCTAssertNil(InventoryFormPolicy.normalizedBrand(nil))
+        XCTAssertNil(InventoryFormPolicy.normalizedBrand(" \n\t "))
+        XCTAssertEqual(InventoryFormPolicy.normalizedBrand("  Thé & Co.  "), "Thé & Co.")
+    }
+
+    func testInventoryMergeRetainsManualBrandAndExplicitClear() {
+        var existing = LocalInventoryItem(name: "Beans", level: 1)
+        existing.brand = "Hand-entered Brand"
+        existing.productIngredients = "Beans, salt"
+        existing.fieldProvenance = ["brand": FieldProvenance(
+            sourceID: InventoryFormPolicy.manualBrandSourceID, badge: .userAdded)]
+        var incoming = LocalInventoryItem(name: "Beans", level: 1)
+        incoming.brand = "Suggested Brand"
+        incoming.fieldProvenance = ["brand": FieldProvenance(sourceID: "catalogue", badge: .estimated)]
+        let merged = GuestDataStore.mergingInventoryRows(existing, incoming)
+        XCTAssertEqual(merged.brand, "Hand-entered Brand")
+        XCTAssertEqual(merged.productIngredients, "Beans, salt")
+        XCTAssertEqual(merged.fieldProvenance?["brand"]?.sourceID, InventoryFormPolicy.manualBrandSourceID)
+        existing.brand = nil
+        let cleared = GuestDataStore.mergingInventoryRows(existing, incoming)
+        XCTAssertNil(cleared.brand)
+        XCTAssertEqual(cleared.fieldProvenance?["brand"]?.sourceID, InventoryFormPolicy.manualBrandSourceID)
+    }
+
     func testItemNamesTrimLineBreaksAndWhitespace() {
         XCTAssertEqual(InventoryFormPolicy.normalizedName(" \n\t Milk \r\n"), "Milk")
         XCTAssertEqual(InventoryFormPolicy.normalizedName(" \n\t "), "")

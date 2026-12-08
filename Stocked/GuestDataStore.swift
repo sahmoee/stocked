@@ -1267,7 +1267,11 @@ class GuestDataStore {
         if merged.sizeUnit == nil { merged.sizeUnit = incoming.sizeUnit }
         if ["", "item", "items", "unit", "units", "package"].contains(merged.containerType.lowercased()),
            !incoming.containerType.isEmpty { merged.containerType = incoming.containerType }
-        if merged.brand == nil { merged.brand = incoming.brand }
+        let manualBrand = InventoryFormPolicy.manualBrandSourceID
+        let keepsManualBrand = existing.fieldProvenance?["brand"]?.sourceID == manualBrand
+        let takesIncomingManualBrand = !keepsManualBrand && incoming.fieldProvenance?["brand"]?.sourceID == manualBrand
+        let takesBrand = !keepsManualBrand && (merged.brand == nil || takesIncomingManualBrand)
+        if takesBrand { merged.brand = incoming.brand }
         if let value = incoming.price { merged.price = value }
         if let value = incoming.purchaseDate { merged.purchaseDate = max(merged.purchaseDate ?? .distantPast, value) }
         if let value = incoming.storePurchasedAt { merged.storePurchasedAt = value }
@@ -1283,6 +1287,7 @@ class GuestDataStore {
             var provenance = merged.fieldProvenance ?? [:]
             for (field, candidate) in incomingProvenance {
                 if field == "expiry" { continue } // expiry provenance follows the chosen date below
+                if field == "brand", !takesBrand { continue }
                 if let current = provenance[field],
                    current.badge.confidence > candidate.badge.confidence,
                    current.observedAt >= candidate.observedAt { continue }
