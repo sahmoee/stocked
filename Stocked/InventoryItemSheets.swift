@@ -38,7 +38,8 @@ private struct ManualInventoryBrandField: View {
             Text("Brand (Optional)")
                 .scaledFont(12, weight: .semibold)
                 .foregroundStyle(session.themeSecondaryText)
-            TextField("Brand name", text: $brand)
+            TextField("Brand name", text: $brand,
+                      prompt: Text("Brand name").foregroundColor(session.themeSecondaryText))
                 .scaledFont(15)
                 .foregroundStyle(session.themeTextColor)
                 .padding(.horizontal, 14).padding(.vertical, 11)

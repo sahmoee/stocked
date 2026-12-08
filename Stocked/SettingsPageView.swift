@@ -240,7 +240,7 @@ struct SettingsPageView: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 12)
             .frame(minHeight: 44)
-            .overlay(alignment: .bottom) { Divider().accessibilityHidden(true) }
+            .overlay(alignment: .bottom) { VStack(spacing: 0) { Divider() }.accessibilityHidden(true) }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -303,7 +303,7 @@ struct SettingsPageView: View {
                 .transition(.opacity.combined(with: .stockedMove(edge: .top)))
             }
         }
-        .overlay(alignment: .bottom) { Divider().accessibilityHidden(true) }
+        .overlay(alignment: .bottom) { VStack(spacing: 0) { Divider() }.accessibilityHidden(true) }
     }
 
     // MARK: - Preferences
