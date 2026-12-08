@@ -109,4 +109,46 @@ final class HarvestCatalogueCompatibilityTests: XCTestCase {
         XCTAssertEqual(imports.map { $0.entry.cookTime }, ["30 min", ""])
         XCTAssertEqual(imports.map { $0.entry.totalTime }, ["", "50 min"])
     }
+
+    func testOnlyExplicitManagedWithdrawalsCanDeleteOriginScopedPublicRows() async throws {
+        let id = String(repeating: "a", count: 64)
+        let otherID = String(repeating: "b", count: 64)
+        let digest = String(repeating: "c", count: 64)
+        let original = ManagedStockedCatalogue.photoPrefix + id + "/" + digest + ".jpg"
+        let otherArt = ManagedStockedCatalogue.photoPrefix + otherID + "/" + digest + ".jpg"
+        let foreignCopy = "https://third-party.example.test/stocked/harvest/approved-photo/" + id + "/" + digest + ".jpg"
+        let json = """
+        {"version":2,"catalogueKind":"managed-v1","complete":true,"recipes":[],
+        "withdrawnRecipeIDs":["\(id)"]}
+        """
+        let managed = try HarvestCataloguePage.decodeWithWithdrawals(Data(json.utf8), workerBase: worker, cursor: nil, allowManaged: true)
+        XCTAssertEqual(managed.2, [id])
+        XCTAssertTrue(managed.3)
+        let legacy = try HarvestCataloguePage.decodeWithWithdrawals(Data(json.utf8), workerBase: worker, cursor: nil, allowManaged: false)
+        XCTAssertTrue(legacy.2.isEmpty)
+        let malformed = json.replacingOccurrences(of: id, with: "%wildcard")
+        XCTAssertThrowsError(try HarvestCataloguePage.decodeWithWithdrawals(Data(malformed.utf8), workerBase: worker, cursor: nil, allowManaged: true))
+        let absent = json.replacingOccurrences(of: #""catalogueKind":"managed-v1","#, with: "")
+        XCTAssertTrue(try HarvestCataloguePage.decodeWithWithdrawals(Data(absent.utf8), workerBase: worker, cursor: nil, allowManaged: true).2.isEmpty)
+
+        let rows = """
+        {"complete":true,"recipes":[
+          {"id":"\(id)","title":"Fixture stew","sourceURL":"https://recipe.example.test/managed","imageURL":"\(original)","instructions":["Mix."]},
+          {"id":"\(otherID)","title":"Other stew","sourceURL":"https://recipe.example.test/other","imageURL":"\(otherArt)","instructions":["Mix."]},
+          {"id":"private-like","title":"Fixture stew","sourceURL":"https://recipe.example.test/legacy","imageURL":"\(foreignCopy)","instructions":["Mix."]}
+        ]}
+        """
+        let (before, _) = try HarvestCataloguePage.decode(Data(rows.utf8), workerBase: worker, cursor: nil)
+        XCTAssertEqual(before.count, 3)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let lab = GrowthDatabase(directory: folder)
+        try await lab.storeRecipePage(before.map(\.entry))
+        try await lab.storeRecipePage([], withdrawingManaged: legacy.2)
+        let initialCount = await lab.recipePageCount()
+        XCTAssertEqual(initialCount, 3)
+        try await lab.storeRecipePage([], withdrawingManaged: managed.2)
+        let remaining = try await lab.recipePage(after: 0)
+        XCTAssertEqual(Set(remaining.entries.map(\.sourceURL)), ["https://recipe.example.test/other", "https://recipe.example.test/legacy"])
+    }
 }

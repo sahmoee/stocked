@@ -1106,13 +1106,13 @@ final class RecipeDatabaseManager {
 
     /// Durable, uncapped public tier; the existing writable snapshot remains bounded.
     /// Only public, source-attributed imports enter this tier, never personal recipes.
-    func ingestCataloguePage(_ entries: [RecipeDatabaseEntry]) async throws {
+    func ingestCataloguePage(_ entries: [RecipeDatabaseEntry], withdrawingManaged: [String] = []) async throws {
         let qualified = entries.filter {
             !RecipeSourceBlocklist.isBlocked($0) && RecipeQuality.hasMeaningfulTitle($0.title)
                 && RecipeDisplayPolicy.isLikelyRecipeImageURL($0.imageURL, sourceURL: $0.sourceURL)
                 && !$0.ingredients.isEmpty && !$0.steps.isEmpty
         }
-        try await GrowthDatabase.shared.storeRecipePage(qualified)
+        try await GrowthDatabase.shared.storeRecipePage(qualified, withdrawingManaged: withdrawingManaged)
         catalogueRevision &+= 1
     }
 

@@ -320,7 +320,7 @@ nonisolated final class GrowthDatabase: @unchecked Sendable {
     // RecipeDatabaseManager owns this disk-backed public catalogue tier. It is not
     // household/user data and is never reconciled/deleted with a bounded UI snapshot.
     // Page commits finish before the transport checkpoint advances.
-    func storeRecipePage(_ entries: [RecipeDatabaseEntry]) async throws {
+    func storeRecipePage(_ entries: [RecipeDatabaseEntry], withdrawingManaged: [String] = []) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             queue.async {
                 do {
@@ -340,6 +340,26 @@ nonisolated final class GrowthDatabase: @unchecked Sendable {
                         _ = payload.withUnsafeBytes { sqlite3_bind_blob(stmt, 2, $0.baseAddress, Int32(payload.count), STOCKED_SQLITE_TRANSIENT) }
                         sqlite3_bind_text(stmt, 3, FinderQuery.normalize(entry.searchIndex), -1, STOCKED_SQLITE_TRANSIENT)
                         guard sqlite3_step(stmt) == SQLITE_DONE else { throw CocoaError(.fileWriteUnknown) }
+                    }
+                    if !withdrawingManaged.isEmpty {
+                        // Delete only explicit tombstones in this public table with the managed
+                        // path. Do not infer deletion from a missing row or touch the user's copy.
+                        guard withdrawingManaged.count <= 100,
+                              withdrawingManaged.allSatisfy(ManagedStockedCatalogue.validID) else { throw CocoaError(.fileWriteUnknown) }
+                        let removalSQL = """
+                            DELETE FROM public_recipe_catalogue
+                            WHERE EXISTS (
+                                SELECT 1 FROM json_each(?)
+                                WHERE instr(json_extract(CAST(payload AS TEXT), '$.imageURL'), ? || value || '/') = 1
+                            );
+                            """
+                        var removal: OpaquePointer?
+                        defer { sqlite3_finalize(removal) }
+                        guard sqlite3_prepare_v2(db, removalSQL, -1, &removal, nil) == SQLITE_OK else { throw CocoaError(.fileWriteUnknown) }
+                        let ids = String(decoding: try encoder.encode(withdrawingManaged), as: UTF8.self)
+                        sqlite3_bind_text(removal, 1, ids, -1, STOCKED_SQLITE_TRANSIENT)
+                        sqlite3_bind_text(removal, 2, ManagedStockedCatalogue.photoPrefix, -1, STOCKED_SQLITE_TRANSIENT)
+                        guard sqlite3_step(removal) == SQLITE_DONE else { throw CocoaError(.fileWriteUnknown) }
                     }
                     guard sqlite3_exec(db, "COMMIT", nil, nil, nil) == SQLITE_OK else { throw CocoaError(.fileWriteUnknown) }
                     committed = true; continuation.resume()

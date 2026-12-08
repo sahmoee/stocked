@@ -178,19 +178,20 @@ final class HarvestRecipeSync {
                 ? SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() : nil
             let firstPageUnchanged = pageDigest != nil && catalogueCount > 0
                 && UserDefaults.standard.string(forKey: firstPageDigestKey) == pageDigest
-            let (imports, next) = try await Task.detached(priority: .utility) {
-                try HarvestCataloguePage.decode(data, workerBase: base, cursor: cursor)
+            let managed = readMode == .approved
+            let (imports, next, withdrawals, managedPage) = try await Task.detached(priority: .utility) {
+                try HarvestCataloguePage.decodeWithWithdrawals(data, workerBase: base, cursor: cursor, allowManaged: managed)
             }.value
             let entries = imports.map(\.entry)
             try Task.checkCancellation()
             // Commit EVERY public row to the durable catalogue before the small
             // in-memory discovery snapshot can evict it, and before checkpointing.
             if !firstPageUnchanged {
-                try await RecipeDatabaseManager.shared.ingestCataloguePage(entries)
+                try await RecipeDatabaseManager.shared.ingestCataloguePage(entries, withdrawingManaged: withdrawals)
                 if let pageDigest { UserDefaults.standard.set(pageDigest, forKey: firstPageDigestKey) }
             }
 
-            if !entries.isEmpty, cursor == nil, !firstPageUnchanged {
+            if !managedPage, !entries.isEmpty, cursor == nil, !firstPageUnchanged {
                 // Keep a small warm first page for existing rails. Do not cycle the
                 // complete corpus through the bounded snapshot, evict useful rows, or
                 // repeatedly announce historical catalogue pages as household imports.
@@ -260,6 +261,8 @@ nonisolated private struct HarvestWireResponse: Decodable, Sendable {
     var recipes: [HarvestWireRecipe] = []
     var complete: Bool?
     var nextCursor: String?
+    var catalogueKind: String?
+    var withdrawnRecipeIDs: [String]?
 }
 
 nonisolated private struct HarvestWireIngredient: Decodable, Sendable {
@@ -270,13 +273,45 @@ nonisolated private struct HarvestWireIngredient: Decodable, Sendable {
 /// Shared by the network import and the offline compatibility tests.
 nonisolated enum HarvestCataloguePage {
     static func decode(_ data: Data, workerBase: String, cursor: String?) throws -> ([HarvestImport], String?) {
+        let (imports, next, _, _) = try decodeWithWithdrawals(data, workerBase: workerBase, cursor: cursor, allowManaged: false)
+        return (imports, next)
+    }
+
+    static func decodeWithWithdrawals(_ data: Data, workerBase: String, cursor: String?, allowManaged: Bool)
+        throws -> ([HarvestImport], String?, [String], Bool) {
         let decoded = try JSONDecoder().decode(HarvestWireResponse.self, from: data)
+        let managedPage = allowManaged && decoded.version == 2 && decoded.catalogueKind == "managed-v1"
+        let withdrawals = managedPage ? (decoded.withdrawnRecipeIDs ?? []) : []
+        guard withdrawals.count <= 100, withdrawals.allSatisfy(ManagedStockedCatalogue.validID) else {
+            throw URLError(.cannotDecodeContentData)
+        }
         let next = try RecipeCataloguePaging.next(current: cursor, complete: decoded.complete, next: decoded.nextCursor)
         let imports = decoded.recipes.compactMap { recipe -> HarvestImport? in
             guard let entry = recipe.toDatabaseEntry(workerBase: workerBase) else { return nil }
+            if managedPage {
+                guard ManagedStockedCatalogue.validID(recipe.id),
+                      !withdrawals.contains(recipe.id),
+                      ManagedStockedCatalogue.owns(imageURL: entry.imageURL, id: recipe.id) else { return nil }
+            }
             return HarvestImport(entry: entry, importedAt: recipe.importDate)
         }
-        return (imports, next)
+        return (imports, next, withdrawals, managedPage)
+    }
+}
+
+/// These rows only belong to the shared catalogue, not copies saved in My Recipes.
+nonisolated enum ManagedStockedCatalogue {
+    static let photoPrefix = "https://api.sowensstudios.com/stocked/harvest/approved-photo/"
+
+    static func validID(_ id: String) -> Bool {
+        id.utf8.count == 64 && id.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+    }
+
+    static func owns(imageURL: String, id: String) -> Bool {
+        let stem = photoPrefix + id + "/"
+        guard imageURL.hasPrefix(stem), imageURL.hasSuffix(".jpg") else { return false }
+        let digest = imageURL.dropFirst(stem.count).dropLast(4)
+        return validID(String(digest))
     }
 }
 
