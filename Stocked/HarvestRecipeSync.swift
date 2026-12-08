@@ -47,7 +47,8 @@ final class HarvestRecipeSync {
     private let cachedCountKey = "harvestRecipeCatalogueCachedCount_v1"
     /// SHA-256 of the last first-page body that was fully ingested. An identical body is not
     /// re-written to the catalogue or re-announced; the cursor/completion bookkeeping still runs.
-    private let firstPageDigestKey = "harvestRecipeFirstPageDigest_v1"
+    /// Change the key when recipe mapping changes so unchanged server bytes refresh old local rows.
+    private let firstPageDigestKey = "harvestRecipeFirstPageDigest_v2"
     var catalogueCount: Int
     var refreshingCatalogue = false
     var catalogueError = false
@@ -235,7 +236,6 @@ final class HarvestRecipeSync {
 nonisolated private struct HarvestWireResponse: Decodable, Sendable {
     var version: Int?
     var updatedAt: String?
-    var count: Int = 0
     var recipes: [HarvestWireRecipe] = []
     var complete: Bool?
     var nextCursor: String?
