@@ -175,6 +175,7 @@ final class LayoutVisualAuditTests: XCTestCase {
         ] {
             session.isDarkMode = dark
             try await capture(name, session: session, typeSize: size, scroll: true,
+                              requireRenderedBody: true,
                               view: AnyView(NavigationStack { SettingsPageView() }))
         }
         #endif
@@ -346,7 +347,8 @@ final class LayoutVisualAuditTests: XCTestCase {
 
     private func capture(_ name: String, session: AppSession, typeSize: DynamicTypeSize,
                          selectedTab: StockedTab? = nil, scroll: Bool = false,
-                         expectedSheetRGB: [UInt8]? = nil, view: AnyView) async throws {
+                         expectedSheetRGB: [UInt8]? = nil, requireRenderedBody: Bool = false,
+                         view: AnyView) async throws {
         guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else {
             XCTFail("A simulator window scene is required for actual-width screenshots")
             return
@@ -363,8 +365,9 @@ final class LayoutVisualAuditTests: XCTestCase {
         .environment(\.dynamicTypeSize, typeSize)
         .preferredColorScheme(session.isDarkMode ? .dark : .light)
         let hosting = UIHostingController(rootView: root)
-        hosting.traitOverrides.preferredContentSizeCategory = typeSize.isAccessibilitySize ?
-            .accessibilityExtraLarge : .large
+        hosting.traitOverrides.preferredContentSizeCategory =
+            typeSize == .accessibility5 ? .accessibilityExtraExtraExtraLarge :
+            (typeSize.isAccessibilitySize ? .accessibilityExtraLarge : .large)
         let window = UIWindow(windowScene: scene)
         window.frame = scene.coordinateSpace.bounds
         window.rootViewController = hosting
@@ -382,7 +385,8 @@ final class LayoutVisualAuditTests: XCTestCase {
         if expectedSheetRGB != nil {
             XCTAssertNotNil(hosting.presentedViewController, "Expected a native sheet presentation")
         }
-        try attach(name, window: window, expectedSheetRGB: expectedSheetRGB)
+        try attach(name, window: window, expectedSheetRGB: expectedSheetRGB,
+                   requireRenderedBody: requireRenderedBody)
         if scroll, let scroller = verticalScrollViews(in: hosting.view)
             .max(by: { $0.bounds.height < $1.bounds.height }) {
             let maximum = max(0, scroller.contentSize.height - scroller.bounds.height + scroller.adjustedContentInset.bottom)
@@ -390,7 +394,7 @@ final class LayoutVisualAuditTests: XCTestCase {
                 y: min(maximum, scroller.contentOffset.y + scroller.bounds.height * 0.65)), animated: false)
             try await Task.sleep(for: .milliseconds(200))
             hosting.view.layoutIfNeeded()
-            try attach(name + "-scrolled", window: window)
+            try attach(name + "-scrolled", window: window, requireRenderedBody: requireRenderedBody)
         }
     }
 
@@ -402,13 +406,51 @@ final class LayoutVisualAuditTests: XCTestCase {
         return current + view.subviews.flatMap { verticalScrollViews(in: $0) }
     }
 
-    private func attach(_ name: String, window: UIWindow, expectedSheetRGB: [UInt8]? = nil) throws {
+    private func attach(_ name: String, window: UIWindow, expectedSheetRGB: [UInt8]? = nil,
+                        requireRenderedBody: Bool = false) throws {
         XCTAssertGreaterThan(window.bounds.width, 250)
         XCTAssertGreaterThan(window.bounds.height, 300)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         let renderer = UIGraphicsImageRenderer(bounds: window.bounds, format: format)
-        let image = renderer.image { context in window.layer.render(in: context.cgContext) }
+        var didDraw = true
+        let image = renderer.image { context in
+            if requireRenderedBody {
+                didDraw = window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            } else {
+                window.layer.render(in: context.cgContext)
+            }
+        }
+        if requireRenderedBody {
+            XCTAssertTrue(didDraw, "\(name) did not finish rendering the complete view")
+            let rendered = try XCTUnwrap(image.cgImage)
+            // Exclude the visible toolbar so a black or transparent Settings body
+            // cannot pass simply because the title and Done were drawn.
+            let body = CGRect(x: rendered.width / 16, y: rendered.height / 6,
+                              width: rendered.width * 7 / 8, height: rendered.height * 3 / 4)
+            let cropped = try XCTUnwrap(rendered.cropping(to: body))
+            let width = 48
+            let height = 64
+            var pixels = [UInt8](repeating: 0, count: width * height * 4)
+            let nonblank = pixels.withUnsafeMutableBytes { bytes -> Bool in
+                guard let context = CGContext(data: bytes.baseAddress, width: width, height: height,
+                    bitsPerComponent: 8, bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+                context.draw(cropped, in: CGRect(x: 0, y: 0, width: width, height: height))
+                let raw = bytes.bindMemory(to: UInt8.self)
+                var low = 255
+                var high = 0
+                var visible = 0
+                for i in stride(from: 0, to: raw.count, by: 4) where raw[i + 3] >= 240 {
+                    let lightness = (Int(raw[i]) + Int(raw[i + 1]) + Int(raw[i + 2])) / 3
+                    low = min(low, lightness)
+                    high = max(high, lightness)
+                    visible += 1
+                }
+                return visible * 2 >= width * height && high - low >= 12
+            }
+            XCTAssertTrue(nonblank, "\(name) captured no visible Settings body")
+        }
         if let expectedSheetRGB {
             let rendered = try XCTUnwrap(image.cgImage)
             let pixel = try XCTUnwrap(rendered.cropping(to: CGRect(
