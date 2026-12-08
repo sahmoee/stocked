@@ -48,6 +48,13 @@ final class HarvestCatalogueCompatibilityTests: XCTestCase {
         XCTAssertEqual(entry.ingredients, ["1 cup beans"])
         XCTAssertEqual(entry.imageURL, worker + "/harvest/img/fixture-stew.jpg")
         let repeated = try HarvestCataloguePage.decode(Data(json.utf8), workerBase: worker, cursor: nil)
+        // Exercise the same record/filters Recipe Finder uses for its durable catalogue pages.
+        var filters = FinderFilters()
+        filters.query = "one pot"
+        filters[.meal] = [.dinner]
+        let record = FinderData.record(FinderData.recipe(entry), entry: entry, history: [], inventory: [], filters: filters)
+        XCTAssertTrue(FinderQuery.matches(record, filters: filters))
+        XCTAssertEqual(record.totalMinutes, 55)
         XCTAssertEqual(repeated.0.first?.entry.id, entry.id)
     }
 
