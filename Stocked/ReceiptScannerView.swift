@@ -3,6 +3,7 @@
 import SwiftUI
 import VisionKit
 import Vision
+import ImageIO
 import PhotosUI
 import Combine
 
@@ -60,13 +61,13 @@ struct ReceiptScannerView: View {
     // (e.g. from InventoryView). This is why the header X did nothing in the overlay.
     @Environment(\.stockedDismiss) var stockedDismiss
     private func closeScanner() {
-        receiptScanID = UUID()
-        receiptParseTask?.cancel()
+        stopReceiptWork()
         if let stockedDismiss { stockedDismiss() } else { dismiss() }
     }
 
     @AppStorage(StockedAIPrivacy.receiptTextKey) private var receiptCloudAI = false
     @State private var receiptParseTask: Task<Void, Never>?
+    @State private var receiptPhotoTask: Task<Void, Never>?
     @State private var receiptScanID = UUID()
     @State private var phase:        Phase  = .instructions
     @State private var capturedText  = ""
@@ -119,11 +120,13 @@ struct ReceiptScannerView: View {
                 if scannerAvailable {
                     if #available(iOS 16.0, *) {
                         LiveTextScannerPanel(onCapture: { text in
+                            guard phase == .scanning else { return }
                             capturedText = text
                             detectedStore = detectStoreName(from: text)
                             parseReceiptWithAI(text)
                             phase = .review
                         }, onCaptureImage: { image in
+                            guard phase == .scanning else { return }
                             parseReceipt(image: image)
                         })
                         .ignoresSafeArea()
@@ -227,18 +230,22 @@ struct ReceiptScannerView: View {
         .photosPicker(isPresented: $showPhotoPicker, selection: $photoPickerItems, maxSelectionCount: 1, matching: .images)
         .onChange(of: photoPickerItems) { _, items in
             guard let item = items.first else { return }
-            Task {
-                if let data = try? await item.loadTransferable(type: Data.self),
-                   let ui = UIImage(data: data) {
-                    await MainActor.run { parseReceipt(image: ui) }
+            // Reset selection so a user can retry the same image.
+            photoPickerItems = []
+            let scanID = beginReceiptImage()
+            receiptPhotoTask = Task { @MainActor in
+                let data = try? await item.loadTransferable(type: Data.self)
+                guard !Task.isCancelled, receiptScanID == scanID else { return }
+                guard let data, let image = UIImage(data: data) else {
+                    isProcessing = false
+                    errorMsg = "Couldn’t open this image. Try choosing it again."
+                    return
                 }
+                runOCROnImage(image, scanID: scanID)
             }
         }
         .task { await loadArchive() }
-        .onDisappear {
-            receiptScanID = UUID()
-            receiptParseTask?.cancel()
-        }
+        .onDisappear { stopReceiptWork() }
         .qaScreen("Receipt Scanner")
     }
 
@@ -340,7 +347,7 @@ struct ReceiptScannerView: View {
                     Text("Identifying food items…")
                         .scaledFont(16, design: .serif)
                         .foregroundStyle(session.themeTextColor)
-                    Text("Claude is reading your receipt")
+                    Text("Preparing items for your review")
                         .scaledFont(13)
                         .foregroundStyle(session.themeTextColor.opacity(0.7))
                     Spacer()
@@ -354,7 +361,9 @@ struct ReceiptScannerView: View {
                     Text("No food items found")
                         .scaledFont(18, design: .serif)
                         .foregroundStyle(session.themeTextColor)
-                    Text("Try scanning again with better lighting")
+                    Text(errorMsg.isEmpty ? "Try scanning again with better lighting" : errorMsg)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 24)
                         .scaledFont(13)
                         .foregroundStyle(session.themeTextColor.opacity(0.7))
                     Button { phase = .instructions } label: {
@@ -382,7 +391,11 @@ struct ReceiptScannerView: View {
                             Spacer(minLength: 8)
                             Button {
                                 errorMsg = ""
-                                if !capturedText.isEmpty { parseReceiptWithAI(capturedText) }
+                                if capturedText.isEmpty {
+                                    phase = .instructions
+                                } else {
+                                    parseReceiptWithAI(capturedText)
+                                }
                             } label: {
                                 Text("Retry")
                                     .scaledFont(12, weight: .bold)
@@ -1112,25 +1125,48 @@ extension ReceiptScannerView {
     }
 
     // MARK: - OCR on photo (screenshot / e-receipt import)
-    func runOCROnImage(_ image: UIImage) {
-        let scanID = UUID()
-        receiptScanID = scanID
+    private func stopReceiptWork() {
+        receiptScanID = UUID()
+        receiptPhotoTask?.cancel()
         receiptParseTask?.cancel()
+    }
+
+    private func beginReceiptImage() -> UUID {
+        stopReceiptWork()
         phase = .review
         if !isAddingAnotherPage { lineItems = [] }
+        capturedText = ""
+        detectedStore = ""
         errorMsg = ""
+        isProcessing = true
+        return receiptScanID
+    }
+
+    private func runOCROnImage(_ image: UIImage, scanID: UUID) {
+        guard receiptScanID == scanID else { return }
         guard let cgImage = image.cgImage else {
             isProcessing = false
-            errorMsg = "Couldn't open that receipt image."
+            errorMsg = "Couldn’t open that receipt image."
             return
         }
-        isProcessing = true
+        let orientation: CGImagePropertyOrientation
+        switch image.imageOrientation {
+        case .up: orientation = .up
+        case .down: orientation = .down
+        case .left: orientation = .left
+        case .right: orientation = .right
+        case .upMirrored: orientation = .upMirrored
+        case .downMirrored: orientation = .downMirrored
+        case .leftMirrored: orientation = .leftMirrored
+        case .rightMirrored: orientation = .rightMirrored
+        @unknown default: orientation = .up
+        }
         DispatchQueue.global(qos: .userInitiated).async {
             let request = VNRecognizeTextRequest()
             request.recognitionLevel = .accurate
             request.usesLanguageCorrection = true
             do {
-                try VNImageRequestHandler(cgImage: cgImage).perform([request])
+                try VNImageRequestHandler(cgImage: cgImage, orientation: orientation).perform([request])
                 let combined = (request.results ?? [])
                     .compactMap { $0.topCandidates(1).first?.string }
                     .joined(separator: "\n")
@@ -1144,7 +1180,7 @@ extension ReceiptScannerView {
                 Task { @MainActor in
                     guard self.receiptScanID == scanID else { return }
                     self.isProcessing = false
-                    self.errorMsg = "Couldn't read this photo. Try a clearer image."
+                    self.errorMsg = "Couldn’t read this photo. Try a clearer image."
                 }
             }
         }
@@ -1201,11 +1237,13 @@ extension ReceiptScannerView {
 
     func parseReceipt(image: UIImage) {
         // Photos always stay on-device, even when receipt text sharing is enabled.
-        runOCROnImage(image)
+        let scanID = beginReceiptImage()
+        runOCROnImage(image, scanID: scanID)
     }
 
     private func parseReceiptWithAI(_ receiptText: String, allowCloud: Bool = true) {
         isProcessing = true; errorMsg = ""
+        receiptPhotoTask?.cancel()
         receiptParseTask?.cancel()
         let scanID = UUID()
         receiptScanID = scanID
@@ -1239,15 +1277,16 @@ extension ReceiptScannerView {
                 }
             }
             guard !Task.isCancelled, receiptScanID == scanID else { return }
+            let filtered = StockedAIPrivacy.receiptTextForCloud(receiptText)
             let canSend = allowCloud && StockedAIPrivacy.allows(.receiptText)
                 && StockedWorkerClient.isConfigured && ConnectivityMonitor.isOnlineFlag
-                && !StockedAIPrivacy.receiptTextForCloud(receiptText).isEmpty
+                && !filtered.isEmpty
             if canSend {
                 let result = try? await StockedWorkerClient.requestData(
-                    route: .receiptText, payload: ["receipt": receiptText], timeout: 25, cacheTTL: 0
+                    route: .receiptText, payload: ["receipt": filtered], timeout: 25, cacheTTL: 0
                 )
                 guard !Task.isCancelled, receiptScanID == scanID else { return }
-                if let result, let items = decodeItems(from: result), !items.isEmpty {
+                if let result, let items = decodeItems(from: result, groundIn: filtered), !items.isEmpty {
                     setParsed(items)
                     return
                 }
@@ -1270,11 +1309,12 @@ extension ReceiptScannerView {
     }
 
     /// Shared decoder: Anthropic response → [ReceiptLineItem] (brand/price/qty aware).
-    private func decodeItems(from data: Data) -> [ReceiptLineItem]? {
+    private func decodeItems(from data: Data, groundIn filteredText: String) -> [ReceiptLineItem]? {
         guard let response = try? AIResponseDecoder.textResponse(from: data),
               let jsonData = try? AIResponseDecoder.jsonData(from: response.text, root: "["),
               let array = try? JSONSerialization.jsonObject(with: jsonData) as? [[String: Any]] else { return nil }
-        return normalizeReceiptRows(array)
+        guard let grounded = ReceiptOCRPolicy.groundCloudRows(array, in: filteredText) else { return nil }
+        return normalizeReceiptRows(grounded)
     }
 
     private func normalizeReceiptRows(_ array: [[String: Any]]) -> [ReceiptLineItem] {
