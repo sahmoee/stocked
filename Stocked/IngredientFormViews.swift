@@ -1,0 +1,330 @@
+// IngredientFormViews.swift — IngredientFormRow, IngredientPickerSheet, IngredientDetailForm.
+// Split out of ReadyToCookView.swift (Build 189, code-health refactor #1). No logic changes.
+import SwiftUI
+import PhotosUI
+
+// ─────────────────────────────────────────────────────────────────────────────
+// OPTIONAL: AppSession.swift — one-line addition to addUserRecipe()
+// ─────────────────────────────────────────────────────────────────────────────
+
+struct IngredientFormRow: View {
+    @Environment(AppSession.self) var session
+    @Binding var ingredient: RecipeIngredient
+    let onDelete: () -> Void
+    @State private var expanded = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 8) {
+                        TappableEditText(text: $ingredient.name, mode: .food, font: .system(size: 14, weight: .semibold))
+                        if !ingredient.amount.isEmpty {
+                            Text(ingredient.amount).scaledFont(12).foregroundStyle(session.themeSecondaryText)
+                        }
+                    }
+                    if let brand = ingredient.brand {
+                        Text(brand).scaledFont(11).foregroundStyle(Color.stockedAccentInk)
+                    }
+                }
+                Spacer()
+                Button { withAnimation { expanded.toggle() } } label: {
+                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                        .scaledFont(11).foregroundStyle(session.themeTextColor.opacity(0.7))
+                }.buttonStyle(.plain)
+                Button(action: onDelete) {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.red.opacity(0.5))
+                }.buttonStyle(.plain)
+                    .accessibilityLabel("Clear")
+            }.padding(14).contentShape(Rectangle())
+
+            if expanded {
+                VStack(spacing: 8) {
+                    let brands = BrandDatabase.allBrandNames(for: ingredient.name)
+                    if !brands.isEmpty {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("Brand").scaledFont(11, weight: .semibold).foregroundStyle(session.themeSecondaryText)
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 8) {
+                                    Button { ingredient.brand = nil } label: {
+                                        Text("None").scaledFont(12, weight: .semibold)
+                                            .foregroundStyle(session.themeTextColor)
+                                            .padding(.horizontal, 12).padding(.vertical, 10)
+                                            .background(ingredient.brand == nil ? Color.stockedGold : Color.stockedWhite.opacity(0.4))
+                                            .clipShape(Capsule())
+                                    }.buttonStyle(.plain)
+                                    ForEach(brands, id: \.self) { b in
+                                        Button {
+                                            ingredient.brand = b
+                                            ingredient.nutrition = BrandDatabase.brands(for: ingredient.name).first { $0.brand == b }?.nutrition.toFacts()
+                                        } label: {
+                                            Text(b).scaledFont(12, weight: .semibold)
+                                                .foregroundStyle(session.themeTextColor)
+                                                .padding(.horizontal, 12).padding(.vertical, 10)
+                                                .background(ingredient.brand == b ? Color.stockedGold : Color.stockedWhite.opacity(0.4))
+                                                .clipShape(Capsule())
+                                        }.buttonStyle(.plain)
+                                    }
+                                }
+                                .stockedScrollTargetLayout()
+                            }
+                            .stockedHorizontalSnap()
+                        }
+                    }
+                    if let n = ingredient.nutrition {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("Nutrition (\(n.servingSize))").scaledFont(11, weight: .semibold).foregroundStyle(session.themeSecondaryText)
+                            HStack(spacing: 16) {
+                                nutriLabel("Cal", "\(n.calories)")
+                                nutriLabel("Fat", "\(n.totalFat)g")
+                                nutriLabel("Carbs", "\(n.totalCarbs)g")
+                                nutriLabel("Protein", "\(n.protein)g")
+                                nutriLabel("Sodium", "\(Int(n.sodium))mg")
+                            }
+                        }
+                    }
+                    Toggle("Optional ingredient", isOn: $ingredient.isOptional)
+                        .scaledFont(13).foregroundStyle(session.themeTextColor).tint(Color.stockedGold)
+                }
+                .padding(.horizontal, 14).padding(.bottom, 14)
+            }
+        }
+    }
+
+    private func nutriLabel(_ label: String, _ value: String) -> some View {
+        VStack(spacing: 1) {
+            Text(value).scaledFont(12, weight: .bold).foregroundStyle(session.themeTextColor)
+            Text(label).scaledFont(9).foregroundStyle(session.themeSecondaryText)
+        }
+    }
+}
+
+// MARK: - Ingredient Picker Sheet (from database, brand-aware)
+struct IngredientPickerSheet: View {
+    @Environment(AppSession.self) var session
+    @Environment(\.stockedLayout) private var layoutMetrics
+    @Environment(\.dismiss) var dismiss
+    let onAdd: (RecipeIngredient) -> Void
+
+    @State private var searchText  = ""
+    @State private var selectedCat: String? = nil
+    @State private var name        = ""
+    @State private var amount      = ""
+    @State private var brand:      String? = nil
+    @State private var notes       = ""
+    @State private var isOptional  = false
+    @State private var showForm    = false
+
+    private let kb = StockedKnowledgeBase.shared
+
+    private var entries: [KnowledgeIngredient] {
+        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if !q.isEmpty { return kb.ingredients.filter { $0.name.lowercased().contains(q) } }
+        if let cat = selectedCat { return kb.ingredients.filter { $0.category == cat }.sorted { $0.name < $1.name } }
+        return []
+    }
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                session.themeBgColor.ignoresSafeArea()
+                VStack(spacing: 0) {
+                    // Search
+                    StockedSearchField(text: $searchText, prompt: "Search ingredients…")
+                    .padding(.horizontal, 20).padding(.vertical, 12)
+
+                    if searchText.isEmpty && selectedCat == nil {
+                        // Category grid
+                        ScrollView {
+                            let categories = Array(Set(kb.ingredients.map(\.category))).sorted() + ["Custom"]
+                            StockedEqualHeightGrid(items: categories, id: \.self,
+                                columns: layoutMetrics.gridColumns(minimum: 100, maximum: 3, spacing: 12).count) { cat in
+                                Button {
+                                    if cat == "Custom" { showForm = true }
+                                    else { selectedCat = cat }
+                                } label: {
+                                    VStack(spacing: 6) {
+                                        Text(cat == "Custom" ? "✏️" : catEmoji(cat)).scaledFont(26)
+                                        Text(cat).scaledFont(12, weight: .semibold)
+                                            .foregroundStyle(session.themeTextColor)
+                                            .multilineTextAlignment(.center)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+                                    .padding(12)
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                                    .stockedPastelCard(radius: StockedUI.cornerRadiusMd)
+                                }.buttonStyle(.plain)
+                            }.padding(.horizontal, 20).padding(.bottom, 20)
+                        }
+                    } else {
+                        if selectedCat != nil && searchText.isEmpty {
+                            HStack {
+                                Button { selectedCat = nil } label: {
+                                    HStack(spacing: 6) {
+                                        Image(systemName: "chevron.left").scaledFont(13)
+                                        Text(selectedCat ?? "").scaledFont(14, weight: .semibold)
+                                    }.foregroundStyle(Color.stockedAccentInk)
+                                }.buttonStyle(.plain)
+                                Spacer()
+                            }.padding(.horizontal, 20).padding(.bottom, 8)
+                        }
+                        ScrollView {
+                            LazyVStack(spacing: 0) {
+                                ForEach(entries) { entry in
+                                    Button {
+                                        let brandNames = BrandDatabase.allBrandNames(for: entry.name)
+                                        name = entry.name
+                                        brand = brandNames.first
+                                        showForm = true
+                                    } label: {
+                                        HStack(spacing: 14) {
+                                            Text(entry.emoji).scaledFont(22)
+                                            VStack(alignment: .leading, spacing: 10) {
+                                                Text(entry.name).scaledFont(15, weight: .semibold).foregroundStyle(session.themeTextColor)
+                                                let brands = BrandDatabase.allBrandNames(for: entry.name)
+                                                if !brands.isEmpty {
+                                                    Text(brands.prefix(3).joined(separator: ", "))
+                                                        .scaledFont(10).foregroundStyle(Color.stockedAccentInk)
+                                                }
+                                            }
+                                            Spacer()
+                                            Image(systemName: "plus.circle.fill").scaledFont(20).foregroundStyle(Color.stockedAccentInk)
+                                        }
+                                        .padding(.horizontal, 20).padding(.vertical, 12)
+                                        .background(Color.clear).contentShape(Rectangle())
+                                    }.buttonStyle(.plain)
+                                    Divider().padding(.leading, 68).padding(.horizontal, 20)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Add Ingredient")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("Done") { dismiss() }.foregroundStyle(Color.stockedAccentInk)
+                }
+            }
+        }
+        .stockedSheet(isPresented: $showForm) {
+            IngredientDetailForm(name: $name, amount: $amount, brand: $brand, notes: $notes, isOptional: $isOptional) {
+                let nutrition = brand.flatMap { b in BrandDatabase.brands(for: name).first { $0.brand == b }?.nutrition.toFacts() }
+                onAdd(RecipeIngredient(name: name, amount: amount, brand: brand, nutrition: nutrition, isOptional: isOptional, notes: notes.isEmpty ? nil : notes))
+                name = ""; amount = ""; brand = nil; notes = ""; isOptional = false
+                dismiss()
+            }
+        }
+    }
+
+    private func catEmoji(_ cat: String) -> String {
+        switch cat {
+        case "Meats":   return "🥩"; case "Poultry": return "🍗"; case "Seafood": return "🐟"
+        case "Dairy":   return "🧀"; case "Produce": return "🥦"; case "Pantry":  return "🥫"
+        case "Staples":  return "🧂"; case "Freezer": return "🧊"; case "Fridge":  return "🥛"
+        default: return "🍽️"
+        }
+    }
+}
+
+// MARK: - Ingredient detail entry form (amount, brand, notes)
+struct IngredientDetailForm: View {
+    @Environment(AppSession.self) var session
+    @Environment(\.dismiss) var dismiss
+    @Binding var name:       String
+    @Binding var amount:     String
+    @Binding var brand:      String?
+    @Binding var notes:      String
+    @Binding var isOptional: Bool
+    let onSave: () -> Void
+
+    @State private var brandText = ""
+    private var availableBrands: [String] { BrandDatabase.allBrandNames(for: name) }
+
+    var body: some View {
+        ZStack {
+            session.themeBgColor.ignoresSafeArea()
+            VStack(spacing: 0) {
+                Capsule().fill(Color.stockedCharcoal.opacity(0.2)).frame(width: 40, height: 4).padding(.top, 12).padding(.bottom, 20)
+                Text(name.isEmpty ? "Custom Ingredient" : name)
+                    .scaledFont(20, weight: .bold, design: .serif).foregroundStyle(session.themeTextColor).padding(.bottom, 20)
+
+                ScrollView(showsIndicators: false) {
+                    VStack(spacing: 14) {
+                        if name.isEmpty {
+                            formInput("Ingredient Name *", text: $name)
+                        }
+                        formInput("Amount (e.g. 2 cups, 1 lb)", text: $amount)
+
+                        if !availableBrands.isEmpty {
+                            VStack(alignment: .leading, spacing: 10) {
+                                Text("Brand").scaledFont(12, weight: .semibold).foregroundStyle(session.themeSecondaryText)
+                                ScrollView(.horizontal, showsIndicators: false) {
+                                    HStack(spacing: 8) {
+                                        Button { brand = nil } label: {
+                                            Text("Any").scaledFont(12, weight: .semibold)
+                                                .foregroundStyle(session.themeTextColor)
+                                                .padding(.horizontal, 14).padding(.vertical, 11)
+                                                .background(brand == nil ? Color.stockedGold : Color.stockedWhite.opacity(0.4)).clipShape(Capsule())
+                                        }.buttonStyle(.plain)
+                                        ForEach(availableBrands, id: \.self) { b in
+                                            Button { brand = b } label: {
+                                                Text(b).scaledFont(12, weight: .semibold)
+                                                    .foregroundStyle(session.themeTextColor)
+                                                    .padding(.horizontal, 14).padding(.vertical, 11)
+                                                    .background(brand == b ? Color.stockedGold : Color.stockedWhite.opacity(0.4)).clipShape(Capsule())
+                                            }.buttonStyle(.plain)
+                                        }
+                                    }
+                                    .stockedScrollTargetLayout()
+                                }
+                                .stockedHorizontalSnap()
+                                if let b = brand, let entry = BrandDatabase.brands(for: name).first(where: { $0.brand == b }) {
+                                    HStack(spacing: 12) {
+                                        nutriPill("Cal","\(entry.nutrition.calories)")
+                                        nutriPill("Fat","\(entry.nutrition.totalFat)g")
+                                        nutriPill("Carbs","\(entry.nutrition.totalCarbs)g")
+                                        nutriPill("Protein","\(entry.nutrition.protein)g")
+                                    }
+                                }
+                            }.padding(.horizontal, 20)
+                        }
+
+                        formInput("Notes (optional, e.g. finely chopped)", text: $notes)
+                        Toggle("Optional ingredient", isOn: $isOptional)
+                            .scaledFont(14).foregroundStyle(session.themeTextColor)
+                            .tint(Color.stockedGold).padding(.horizontal, 20)
+
+                        Button {
+                            guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+                            onSave()
+                        } label: {
+                            Text("Add Ingredient")
+                                .scaledFont(16, weight: .semibold, design: .serif).foregroundStyle(Color.stockedWhite)
+                                .frame(maxWidth: .infinity).padding(.vertical, 15)
+                                .background(name.isEmpty ? Color.stockedCharcoal.opacity(0.4) : Color.stockedCharcoal).clipShape(RoundedRectangle(cornerRadius: StockedUI.cornerRadiusXL))
+                        }.disabled(name.isEmpty).buttonStyle(.plain).padding(.horizontal, 20)
+                    }.padding(.bottom, 40)
+                }
+            }
+        }
+        .presentationDetents([.large])
+        .presentationDragIndicator(.hidden)
+        .onAppear { brandText = brand ?? "" }
+    }
+
+    private func formInput(_ ph: String, text: Binding<String>) -> some View {
+        FoodPredictiveTextField(placeholder: ph, text: text)
+            .scaledFont(14).foregroundStyle(session.isDarkMode ? Color.stockedWhite : Color.stockedCharcoal)
+            .padding(14).stockedPastelCard(radius: StockedUI.cornerRadiusMd).padding(.horizontal, 20)
+    }
+    private func nutriPill(_ label: String, _ val: String) -> some View {
+        VStack(spacing: 1) {
+            Text(val).scaledFont(12, weight: .bold).foregroundStyle(session.themeTextColor)
+            Text(label).scaledFont(9).foregroundStyle(session.themeSecondaryText)
+        }
+    }
+}
+
+#Preview { RecipeVaultView().environment(AppSession()) }
