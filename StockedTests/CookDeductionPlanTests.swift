@@ -42,6 +42,26 @@ final class CookDeductionPlanTests: XCTestCase {
         XCTAssertNil(CookDeductionPlan.applying(preview, to: [salt, newerRice]))
     }
 
+    func testUndoPreservesUnrelatedEditsAndOnlyRemovesUnchangedGeneratedGroceries() throws {
+        let rice = LocalInventoryItem(name: "Rice", level: 0.8)
+        var after = rice
+        after.level = 0.55
+        let unrelated = LocalInventoryItem(name: "Beans", level: 0.4)
+        let generated = LocalGroceryItem(name: "Rice")
+        let manual = LocalGroceryItem(name: "Milk")
+        let receipt = CookDeductionPlan.UndoReceipt(changes: [.init(before: rice, after: after)],
+                                                    addedGroceries: [generated])
+        let result = try XCTUnwrap(CookDeductionPlan.reversing(receipt, inventory: [unrelated, after],
+                                                               groceries: [manual, generated]))
+        XCTAssertEqual(result.inventory, [unrelated, rice])
+        XCTAssertEqual(result.groceries, [manual])
+        var newerRice = after; newerRice.level = 0.2
+        XCTAssertNil(CookDeductionPlan.reversing(receipt, inventory: [newerRice], groceries: [generated]))
+        var checked = generated; checked.isChecked = true
+        XCTAssertNil(CookDeductionPlan.reversing(receipt, inventory: [after], groceries: [checked]))
+        XCTAssertNil(CookDeductionPlan.reversing(receipt, inventory: [after], groceries: []))
+    }
+
     private func match(_ ingredient: String, _ item: String) -> Bool {
         ingredient.caseInsensitiveCompare(item) == .orderedSame
     }
