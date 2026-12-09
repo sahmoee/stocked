@@ -63,7 +63,16 @@ nonisolated enum RecipeImportAI {
 
     /// Send recipe text to the Worker and decode a structured recipe. Returns nil on any
     /// failure so the caller can fall back to its on-device parse.
-    static func structure(rawText: String, defaults: UserDefaults = .standard) async -> AIRecipe? {
+    static func structure(rawText: String) async -> AIRecipe? {
+        await structure(rawText: rawText, defaults: .standard) { text in
+            guard StockedAIPrivacy.allows(.kitchen), StockedWorkerClient.isConfigured else { return nil }
+            return await callWorker(text: text)
+        }
+    }
+
+    /// The injected structurer also lets tests exercise real cache reuse without contacting a provider.
+    static func structure(rawText: String, defaults: UserDefaults,
+                          hosted: @Sendable (String) async -> AIRecipe?) async -> AIRecipe? {
         let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.count >= 12 else { return nil }
 
@@ -72,8 +81,7 @@ nonisolated enum RecipeImportAI {
         let textKey = cacheKey(for: trimmed)
         if let hit = loadCached(textKey, defaults: defaults) { return hit }
 
-        guard StockedAIPrivacy.allows(.kitchen), StockedWorkerClient.isConfigured,
-              let recipe = await callWorker(text: trimmed) else { return nil }
+        guard let recipe = await hosted(trimmed) else { return nil }
         // The Worker already handles schema repair and route-level retry. Don't
         // issue an extra paid request from the client; keep the local import instead.
         saveCached(textKey, recipe, defaults: defaults)
