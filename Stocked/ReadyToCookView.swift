@@ -58,10 +58,16 @@ struct ReadyToCoookNowView: View {
         let generatedIDs = Set(session.guestStore.savedGeneratedRecipes.map {
             RecipeAdapter.userRecipe(from: $0).id
         })
-        let result = snapshot.classified.compactMap { classified -> ReadyRecipe? in
-            guard classified.readiness != .excluded else { return nil }
-            let unresolved = classified.unresolvedCount
-            guard unresolved <= 5 else { return nil }
+        let allowed = snapshot.classified.filter { $0.readiness != .excluded }
+        let close = allowed.filter { $0.unresolvedCount <= 5 }
+        // Don't show an empty screen merely because every safe match needs
+        // more than five ingredients. Bound the fallback before making rows.
+        let candidates = close.isEmpty ? Array(allowed.sorted { lhs, rhs in
+            if lhs.unresolvedCount != rhs.unresolvedCount { return lhs.unresolvedCount < rhs.unresolvedCount }
+            if lhs.exactCount != rhs.exactCount { return lhs.exactCount > rhs.exactCount }
+            return lhs.recipe.id.uuidString < rhs.recipe.id.uuidString
+        }.prefix(8)) : close
+        let result = candidates.map { classified -> ReadyRecipe in
             var substitutions: [String] = []
             var needsReview = false
             for resolution in classified.resolutions {
@@ -111,8 +117,8 @@ struct ReadyToCoookNowView: View {
             if session.guestStore.inventoryItems.isEmpty {
                 StockedEmptyState(
                     icon: "🧊", title: "Pantry is empty",
-                    subtitle: "Add a recipe, or add items to your inventory and we'll find matching recipes.",
-                    ctaLabel: "Add Recipe", onCTA: { onAddRecipe() },
+                    subtitle: "Browse recipes now, or add ingredients to see what you can make.",
+                    ctaLabel: "Browse Recipes", onCTA: onBrowseOnline,
                     tips: ["Scan a barcode to add items instantly",
                            "Use the receipt scanner after grocery shopping",
                            "Manually add staples like rice, pasta and oil"]
@@ -182,7 +188,9 @@ private struct ReadyToCoookContent: View {
                     Text("\(readyNow) ready now · \(cachedReadyRecipes.count) total")
                         .scaledFont(13, weight: .bold)
                         .foregroundStyle(session.themeSecondaryText)
-                    Text("Sorted by most ingredients available")
+                    Text(readyNow == 0 && !cachedReadyRecipes.isEmpty
+                         ? "Closest matches · check what you still need"
+                         : "Recipes you can make now come first")
                         .scaledFont(11)
                         .foregroundStyle(session.themeSecondaryText)
                 }
@@ -211,7 +219,7 @@ private struct ReadyToCoookContent: View {
             if cachedReadyRecipes.isEmpty && !isComputingReady {
                 StockedEmptyState(
                     icon: "🔍", title: "No matches yet",
-                    subtitle: "Add more pantry items or browse Search to find something to cook.",
+                    subtitle: "No recipes in this view match your current kitchen and filters. You can browse the catalogue separately.",
                     ctaLabel: "Browse Online", onCTA: onBrowseOnline,
                     tips: ["Add pantry items to see matching recipes",
                            "Tap Browse Online to find something new"]
