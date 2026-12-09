@@ -21,3 +21,8 @@ entire row. Claude's read-only implementation review called out separate iPad ge
 settled sheet frames, effective AX5 propagation, pantry uncertainty, exact undo and
 legacy catalogue data. Keep pantry and catalogue schemas unchanged unless a slice
 demonstrates a migration is necessary.
+
+## Verified working checkpoints
+
+- Visual matrix candidate 79d9d68: 16/16 each on guest iPhone 16e and iPad mini. Settings, Add Widgets, hosted photographed forms and the native palette fixture were covered. The test build is not a new signed release.
+- Ready to Cook: confirmed count, uncertainty/mixed-unit cases and construction of a measured grocery draft passed focused independent Swift assertions. The draft never overwrites an existing list row. Ambiguous duplicate lines, unresolved amounts and unconfirmed swaps are not guessed or silently added. Full app, interactive sheet and exact device build verification remain.
