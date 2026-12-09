@@ -39,3 +39,10 @@ demonstrates a migration is necessary.
 - iPadOS rejected app-requested rotation in the simulator’s current windowing mode. The 1,024 × 744 viewport fixture separately checks Home and Settings reflow only. Actual rotated-device and native sheet placement verification remain open.
 
 - Wide iPad Home and Settings fixture completed without skips. Review caught the hero image taking priority over kitchen counts at the largest text setting; an isolated accessibility fix is in retest. Native rotation is still a separate gate.
+
+
+### Rotated iPad and accessibility follow-up
+
+- A separate offline XCUITest simulated hardware rotation on the disposable iPad mini. The actual app window reported landscape. Settings opened as a partial sheet over Home, and Close returned to Home at standard and largest system text sizes. The offline test wrapper and UI test target are not part of this release candidate.
+- At the largest system text size, visual review found oversized navigation symbols and the guest avatar clipping inside its circle. Icon glyphs now fit their intended slots without capping text labels. Confirmed via the repeated rotated UI check and before/after screenshots; the simulator text setting was restored.
+- Real household data and a physical iPad were not used. At maximum system text not all Home counts fit without scrolling on the rotated device; the app continues to prioritize counts over decorative artwork. The wide synthetic fixture is not a promise that all counts fit on hardware.
