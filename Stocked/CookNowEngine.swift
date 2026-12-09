@@ -334,7 +334,9 @@ nonisolated struct CookNowEngine: Sendable {
     // cautious of the three — see DietaryGuard.
     private func isExcluded(_ recipe: UserRecipe) -> Bool {
         DietaryGuard.isExcluded(
-            ingredientLines: recipe.ingredients.map(\.name),
+            ingredientLines: recipe.ingredients.map {
+                [$0.name, $0.amount, $0.prep, $0.notes].compactMap { $0 }.joined(separator: " ")
+            },
             title: recipe.title,
             rules: DietaryGuard.Rules(allergens: allergens, dislikes: dislikes)
         )
@@ -354,6 +356,7 @@ nonisolated struct CookNowEngine: Sendable {
             return ClassifiedRecipe(recipe: recipe, readiness: .excluded, resolutions: res)
         }
 
+        let rules = DietaryGuard.Rules(allergens: allergens, dislikes: dislikes)
         var resolutions: [IngredientResolution] = []
         resolutions.reserveCapacity(recipe.ingredients.count)
 
@@ -383,7 +386,9 @@ nonisolated struct CookNowEngine: Sendable {
             }
             // Not directly in stock — look for an in-stock substitute.
             let subs = resolveSubstitutes(ing.name)
-            if let sub = subs.first {
+            if let sub = subs.first(where: {
+                !DietaryGuard.isExcluded(ingredientLines: [$0], rules: rules)
+            }) {
                 let key = Self.substitutionKey(ingredient: ing.name, substitute: sub)
                 if confirmedSubs.contains(key) {
                     resolutions.append(.init(name: ing.name, amount: ing.amount, status: .substituted(with: sub)))

@@ -35,6 +35,28 @@ final class AdaptiveCookingTests: XCTestCase {
         XCTAssertEqual(mixed.missingNames, ["stock"], "Shopping adds only known missing items")
     }
 
+    func testCookNowRejectsAllergenInConfirmedSwapAndCanOfferSafeAlternative() {
+        var recipe = UserRecipe(title: "Oat porridge")
+        recipe.ingredients = [.init(name: "oat milk", amount: "1 cup")]
+        let engine = CookNowEngine(
+            recipes: [recipe], inStockNames: ["almond milk", "rice milk"], allergens: ["almond"],
+            confirmedSubstitutions: [CookNowEngine.substitutionKey(ingredient: "oat milk", substitute: "almond milk")])
+        let unsafeOnly = engine.classify(recipe) { _ in ["almond milk"] }
+        XCTAssertEqual(unsafeOnly.readiness, .missingOne)
+        XCTAssertFalse(unsafeOnly.canShowReadyWithoutPlanChanges)
+        let nextSafe = engine.classify(recipe) { _ in ["almond milk", "rice milk"] }
+        XCTAssertEqual(nextSafe.readiness, .swapNeedsReview)
+        XCTAssertEqual(nextSafe.resolutions.first?.status, .substituteNeedsReview(suggestion: "rice milk"))
+    }
+
+    func testCookNowRejectsAllergenFromIngredientNotesEvenAfterKitchenOverride() {
+        var recipe = UserRecipe(title: "Roasted carrots")
+        recipe.ingredients = [.init(name: "carrots", amount: "2", notes: "brush with butter")]
+        let engine = CookNowEngine(
+            recipes: [recipe], inStockNames: ["carrots"], allergens: ["butter"], overrides: ["carrots": .enough])
+        XCTAssertEqual(engine.classify(recipe) { _ in [] }.readiness, .excluded)
+    }
+
     // MARK: - SideSuggestionEngine
 
     func testSideSuggestionsRespectRemainingWindow() {
