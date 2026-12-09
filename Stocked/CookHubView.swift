@@ -211,7 +211,9 @@ struct CookNowHomeView: View {
                 case .readyAndAlmost:      readinessDashboard(lead: .ready)
                 case .almostOnly:          readinessDashboard(lead: .almost)
                 case .morePossibilitiesOnly: buildTowardState
-                case .noMatches:           noMatchesState
+                case .noMatches:
+                    if snapshot.needsReview.isEmpty { noMatchesState }
+                    else { substitutionsToReviewState }
                 }
                 }
 
@@ -518,6 +520,20 @@ struct CookNowHomeView: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 18)
+        .padding(.horizontal, CookStyle.screenHPad)
+    }
+
+    private var substitutionsToReviewState: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("A few swaps to check")
+                .scaledFont(19, weight: .bold, design: .serif)
+                .foregroundStyle(session.themeTextColor)
+            Text("These recipes need a substitution confirmed before they’re ready.")
+                .scaledFont(13.5)
+                .foregroundStyle(session.themeSecondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+            primaryStateButton("Review Substitutions") { contextDestination = .ready }
+        }
         .padding(.horizontal, CookStyle.screenHPad)
     }
 
