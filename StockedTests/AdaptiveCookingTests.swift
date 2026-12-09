@@ -90,7 +90,9 @@ final class AdaptiveCookingTests: XCTestCase {
     func testCookNowRejectsExpiredSwapEvenIfResolverAndSessionStillListIt() {
         var recipe = UserRecipe(title: "Oat porridge")
         recipe.ingredients = [.init(name: "oat milk", amount: "1 cup")]
-        let inventory = [LocalInventoryItem(name: "rice milk", expirationDate: Date(timeIntervalSince1970: 0))]
+        var expired = LocalInventoryItem(name: "rice milk")
+        expired.expirationDate = Date(timeIntervalSince1970: 0)
+        let inventory = [expired]
         let engine = CookNowEngine(recipes: [recipe], inStockNames: ["rice milk"],
             confirmedSubstitutions: [CookNowEngine.substitutionKey(ingredient: "oat milk", substitute: "rice milk")],
             quantityInventory: inventory)

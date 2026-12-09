@@ -63,7 +63,26 @@ final class LayoutVisualAuditTests: XCTestCase {
         // download merely to take a layout screenshot in the simulator.
         HarvestRecipeSync.shared.stopCatalogueRefresh()
 
+        var detailFixture = UserRecipe(title: "Roasted Tomato and White Bean Stew")
+        detailFixture.author = "Stocked Test Kitchen"
+        detailFixture.servings = 4
+        detailFixture.ingredients = [
+            .init(name: "Cannellini beans", amount: "2 cups"),
+            .init(name: "Cherry tomatoes", amount: "1 cup"),
+            .init(name: "Olive oil", amount: "1 tbsp")
+        ]
+        detailFixture.instructions = ["Roast the tomatoes until blistered.", "Stir in beans and simmer."]
+        detailFixture.imageData = UIGraphicsImageRenderer(size: CGSize(width: 800, height: 480)).jpegData(withCompressionQuality: 0.8) { context in
+            UIColor(red: 0.27, green: 0.17, blue: 0.13, alpha: 1).setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 800, height: 480))
+            UIColor(red: 0.78, green: 0.35, blue: 0.20, alpha: 1).setFill()
+            context.cgContext.fillEllipse(in: CGRect(x: 150, y: 50, width: 500, height: 380))
+        }
+
         for (label, typeSize) in [("standard", DynamicTypeSize.large), ("accessibility3", .accessibility3)] {
+            try await capture("recipe-detail-\(label)", session: session, typeSize: typeSize,
+                              selectedTab: .recipes, scroll: true,
+                              view: AnyView(NavigationStack { UserRecipeDetailView(recipe: detailFixture) }))
             let finder = RecipeFinderSession()
             let cooking = CookNowSession(householdSize: 2)
             try await capture("pastel-home-\(label)", session: session, typeSize: typeSize,
