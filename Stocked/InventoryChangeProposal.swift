@@ -571,6 +571,7 @@ nonisolated struct InventoryBatchApplyResult: Equatable, Sendable {
     var appliedCount: Int
     var skippedCount: Int
     var changedItemIDs: Set<UUID>
+    var undoEntryID: UUID? = nil
 }
 
 nonisolated struct InventoryUndoPriorEntry: Equatable, Sendable {
@@ -729,8 +730,9 @@ extension GuestDataStore {
             beforeByID[$0] != afterByID[$0]
         }
 
+        var undoEntryID: UUID?
         if applied > 0 {
-            if registerUndo {
+            if registerUndo && !changedIDs.isEmpty {
                 let addedIDs = Set(afterByID.keys).subtracting(beforeByID.keys)
                 let priorEntries = before.enumerated().compactMap { index, item in
                     changedIDs.contains(item.id)
@@ -742,7 +744,7 @@ extension GuestDataStore {
                 let undoDelta = InventoryBatchUndoDelta(addedIDs: addedIDs,
                                                         priorEntries: priorEntries,
                                                         postItems: postItems)
-                AppUndoJournal.shared.record("Undo \(batch.title)") { [weak self] in
+                undoEntryID = AppUndoJournal.shared.record("Undo \(batch.title)") { [weak self] in
                     guard let self else { return }
                     self.inventoryItems = undoDelta.restoring(self.inventoryItems)
                 }
@@ -759,7 +761,8 @@ extension GuestDataStore {
             batchID: batch.id,
             appliedCount: applied,
             skippedCount: max(0, prepared.changes.count - prepared.confirmedCount),
-            changedItemIDs: Set(changedIDs)
+            changedItemIDs: Set(changedIDs),
+            undoEntryID: undoEntryID
         )
     }
 }

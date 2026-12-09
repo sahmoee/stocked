@@ -716,6 +716,7 @@ struct AddItemSheet: View {
     @State private var showDuplicateAlert = false
     /// True when the duplicate alert came from the one-step "Add" button (save on confirm).
     @State private var quickAddPending = false
+    @State private var isSavingItem = false
     // UPC fallback — name provided by user after failed barcode scan
     var upcFallbackName: String? = nil
 
@@ -1346,6 +1347,17 @@ struct AddItemSheet: View {
     }
 
     private func saveItem() {
+        guard !isSavingItem else { return }
+        let store = session.guestStore
+        let household = HouseholdSync.shared
+        guard household.myCanAdd else {
+            ToastCenter.shared.warning("Your household access level doesn't allow adding items.")
+            return
+        }
+        guard store.hasCompletedInitialHydration else {
+            ToastCenter.shared.warning("Your kitchen is still loading. Try again in a moment.")
+            return
+        }
         synchronizeEntryDefaults()
         guard let draft = GroceryEntryPolicy.draft(itemName) else {
             ToastCenter.shared.warning("Enter an item with a valid quantity.")
@@ -1380,7 +1392,8 @@ struct AddItemSheet: View {
         }
         item.subZone = savedSubZone
         item.storePurchasedAt = session.preferredStore
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        isSavingItem = true
+        let pendingBefore = Set(household.pendingOps.map(\.id))
         var proposal = InventoryProposalBatch.reviewableAdd(
             item: item,
             origin: .manual,
@@ -1395,7 +1408,7 @@ struct AddItemSheet: View {
         if let expirySource = item.fieldProvenance?["expiry"] {
             proposal.fieldProvenance[.expiry] = expirySource
         }
-        session.guestStore.applyProposalBatch(
+        let result = store.applyProposalBatch(
             InventoryProposalBatch(
                 origin: .manual,
                 title: "Add \(name)",
@@ -1405,19 +1418,40 @@ struct AddItemSheet: View {
             brandPreferences: session.guestStore.cookingProfile.brandPreferences,
             retailerID: GroceryKnowledgeBase.retailer(matching: session.preferredStore)?.id
         )
+        guard result.appliedCount > 0, !result.changedItemIDs.isEmpty else {
+            isSavingItem = false
+            ToastCenter.shared.warning("The item wasn't added. Your draft is still here.")
+            return
+        }
+        let pendingForAdd = Set(household.pendingOps.compactMap { operation -> UUID? in
+            guard operation.entityType == .inventoryItem,
+                  result.changedItemIDs.contains(operation.entityID),
+                  !pendingBefore.contains(operation.id) else { return nil }
+            return operation.id
+        })
         GroceryUsuals.shared.recordInventoryDefaults(name: name, container: item.containerType, zone: zone,
             sizeAmount: item.sizeAmount, sizeUnit: item.sizeUnit, subZone: item.subZone)
         UsageMetrics.shared.record(.itemAddedManual)
         // Crowd DB — opt-in anonymized report of item facts (fire and forget).
         let rn = name, rc = zone, ru = sizeUnit, rct = item.containerType, rq = Double(quantity)
         Task { await CrowdDB.report(items: [(name: rn, category: rc, unit: ru, container: rct, quantity: rq)]) }
-        ToastCenter.shared.success("Added \(name) to \(zone)")
         close()
+        ToastCenter.shared.itemAdded("Added \(name) to \(zone) on this device",
+                                     pendingOperationIDs: pendingForAdd) {
+            let beforeUndo = store.inventoryItems
+            guard let undoID = result.undoEntryID,
+                  AppUndoJournal.shared.undo(id: undoID),
+                  store.inventoryItems != beforeUndo else {
+                ToastCenter.shared.warning("This addition couldn't be undone. Your current items were kept.")
+                return
+            }
+        }
     }
 
     /// Gold "Add to <zone>" button shared by step 1 and step 3.
     private func addButton(enabled: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        let enabled = enabled && !isSavingItem
+        return Button(action: action) {
             Text("Add to \(zone)")
                 .scaledFont(16, weight: .bold, design: .serif)
                 .foregroundStyle(enabled ? Color.stockedWhite : Color.stockedWhite.opacity(0.7))
