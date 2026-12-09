@@ -26,3 +26,5 @@ demonstrates a migration is necessary.
 
 - Visual matrix candidate 79d9d68: 16/16 each on guest iPhone 16e and iPad mini. Settings, Add Widgets, hosted photographed forms and the native palette fixture were covered. The test build is not a new signed release.
 - Ready to Cook: confirmed count, uncertainty/mixed-unit cases and construction of a measured grocery draft passed focused independent Swift assertions. The draft never overwrites an existing list row. Ambiguous duplicate lines, unresolved amounts and unconfirmed swaps are not guessed or silently added. Full app, interactive sheet and exact device build verification remain.
+
+- **Follow-up candidate (after 466):** Combined receipt page retry, post-cook pantry preview and guarded undo, household grocery change explanations, and the private product contribution draft without conflicts. All eight touched production Swift files match their reviewed standalone revisions. Swift parsing and six synthetic harnesses passed; exact native iPhone/iPad testing remains pending. The product draft has no submission path. This candidate has not been installed, uploaded, or pushed.
