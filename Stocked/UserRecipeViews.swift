@@ -176,7 +176,15 @@ struct UserRecipeDetailView: View {
             }
             .navigationTitle(recipe.title.recipeDisplayTitle)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { recipeOptionsToolbar }
+            .toolbarBackground(session.themeBgColor, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
+            .toolbarColorScheme(session.isDarkMode ? .dark : .light, for: .navigationBar)
+            .toolbar {
+                ToolbarItem(placement: .principal) {
+                    RecipeEditorialNavigationTitle(title: recipe.title.recipeDisplayTitle)
+                }
+                recipeOptionsToolbar
+            }
             .stockedSheet(isPresented: $showOriginalRecipe) {
                 if let url = RecipeBrowserPolicy.url(recipe.attributedSourceURL ?? "") { RecipeBrowserView(initialURL: url) }
             }
@@ -1197,12 +1205,62 @@ struct RecipeEditorialSectionPicker: View {
     }
 }
 
+struct RecipeEditorialNavigationTitle: View {
+    @Environment(AppSession.self) private var session
+    let title: String
+
+    var body: some View {
+        Text(title)
+            .font(.headline)
+            .foregroundStyle(session.themeTextColor)
+            .lineLimit(1)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
 struct RecipeEditorialCover<Artwork: View>: View {
+    @Environment(AppSession.self) private var session
+    @Environment(\.dynamicTypeSize) private var typeSize
     let title: String
     let byline: String?
     @ViewBuilder let artwork: () -> Artwork
 
     var body: some View {
+        Group {
+            if typeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 0) {
+                    artwork().accessibilityHidden(true).frame(maxWidth: .infinity)
+                    caption
+                        .foregroundStyle(session.themeTextColor)
+                        .padding(20)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(session.themeBgColor)
+                }
+            } else {
+                caption
+                    .foregroundStyle(.white)
+                    .padding(20)
+                    .frame(maxWidth: .infinity, minHeight: 290, alignment: .bottomLeading)
+                    .background(alignment: .top) {
+                        ZStack(alignment: .top) {
+                            artwork().accessibilityHidden(true).frame(maxWidth: .infinity)
+                            LinearGradient(stops: [
+                                .init(color: .clear, location: 0),
+                                .init(color: .black.opacity(0.36), location: 0.36),
+                                .init(color: .black.opacity(0.78), location: 0.58),
+                                .init(color: .black, location: 1)
+                            ], startPoint: .top, endPoint: .bottom)
+                            .frame(height: 290)
+                            .accessibilityHidden(true)
+                        }
+                    }
+                    .background(.black)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: StockedUI.cornerRadiusMd))
+    }
+
+    private var caption: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title)
                 .font(.largeTitle.bold())
@@ -1211,24 +1269,7 @@ struct RecipeEditorialCover<Artwork: View>: View {
                 Text(byline).font(.subheadline)
             }
         }
-        .foregroundStyle(.white)
         .fixedSize(horizontal: false, vertical: true)
-        .padding(20)
-        .frame(maxWidth: .infinity, minHeight: 290, alignment: .bottomLeading)
-        .background(alignment: .top) {
-            ZStack(alignment: .top) {
-                artwork().accessibilityHidden(true).frame(maxWidth: .infinity)
-                LinearGradient(stops: [
-                    .init(color: .black.opacity(0.50), location: 0),
-                    .init(color: .black.opacity(0.70), location: 0.50),
-                    .init(color: .black, location: 1)
-                ], startPoint: .top, endPoint: .bottom)
-                .frame(height: 290)
-                .accessibilityHidden(true)
-            }
-        }
-        .background(.black)
-        .clipShape(RoundedRectangle(cornerRadius: StockedUI.cornerRadiusMd))
     }
 }
 

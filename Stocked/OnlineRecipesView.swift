@@ -2077,10 +2077,11 @@ struct OnlineRecipeDetailView: View {
             }
             .toolbarBackground(session.themeBgColor, for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
-            .toolbarBackground(session.themeBgColor, for: .navigationBar)
-            .toolbarBackground(.visible, for: .navigationBar)
             .toolbarColorScheme(session.isDarkMode ? .dark : .light, for: .navigationBar)
             .toolbar {
+                ToolbarItem(placement: .principal) {
+                    RecipeEditorialNavigationTitle(title: recipe.title.recipeDisplayTitle)
+                }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Menu {
                         feedbackButton("More like this", systemImage: "hand.thumbsup", event: .moreLikeThis)

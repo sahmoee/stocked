@@ -81,7 +81,7 @@ final class LayoutVisualAuditTests: XCTestCase {
 
         for (label, typeSize) in [("standard", DynamicTypeSize.large), ("accessibility3", .accessibility3)] {
             try await capture("recipe-detail-\(label)", session: session, typeSize: typeSize,
-                              selectedTab: .recipes, scroll: true,
+                              selectedTab: .recipes, scroll: true, requireRenderedBody: true,
                               view: AnyView(NavigationStack { UserRecipeDetailView(recipe: detailFixture) }))
             let finder = RecipeFinderSession()
             let cooking = CookNowSession(householdSize: 2)
@@ -640,7 +640,7 @@ final class LayoutVisualAuditTests: XCTestCase {
                 }
                 return visible * 2 >= width * height && high - low >= 12
             }
-            XCTAssertTrue(nonblank, "\(name) captured no visible Settings body")
+            XCTAssertTrue(nonblank, "\(name) captured no visible page or sheet body")
         }
         if let expectedSheetRGB {
             let rendered = try XCTUnwrap(image.cgImage)
