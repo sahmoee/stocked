@@ -1751,7 +1751,8 @@ final class HouseholdSync {
             for r in remote {
                 if let local = byID[r.id] {
                     if lockedIDs.contains(r.id) && r.updatedAt != local.updatedAt {
-                        recordGroceryConflict(mine: local, theirs: r)   // divert, keep local for now
+                        recordGroceryConflict(mine: local, theirs: r,
+                                              roster: mergeRoster?.map { ($0.id, $0.name) } ?? [])
                     } else if HouseholdMergePolicy.remoteWins(remoteUpdatedAt: r.updatedAt, remoteWriterID: r.lastWriterID, localUpdatedAt: local.updatedAt, localWriterID: local.lastWriterID) {
                         // Capture quantity, size and check-off, not just the item name.
                         if local.updatedAt > 0 {
@@ -2010,7 +2011,8 @@ final class HouseholdSync {
         guard let m = try? JSONEncoder().encode(mine) else { return }
         addConflict(HouseholdConflict(id: mine.id, entityType: .groceryItem,
             mineTitle: mine.name, theirsTitle: "Removed by someone",
-            mineDetail: "Qty \(mine.quantity)", theirsDetail: "Deleted from the household",
+            mineDetail: HouseholdConflictSummary.groceryReviewDetail(mine, localID: memberId, currentRoster: []),
+            theirsDetail: "Deleted from the household",
             mineJSON: m, theirsJSON: Data(), isRemoteDeletion: true))
     }
     private func recordInventoryConflict(mine: LocalInventoryItem, theirs: LocalInventoryItem) {
@@ -2023,14 +2025,15 @@ final class HouseholdSync {
             theirsDetail: "Qty \(theirs.quantity) in \(theirs.zone)",
             mineJSON: m, theirsJSON: t))
     }
-    private func recordGroceryConflict(mine: LocalGroceryItem, theirs: LocalGroceryItem) {
+    private func recordGroceryConflict(mine: LocalGroceryItem, theirs: LocalGroceryItem,
+                                       roster: [(id: String, name: String)]) {
         let enc = JSONEncoder()
         guard let m = try? enc.encode(mine), let t = try? enc.encode(theirs) else { return }
         addConflict(HouseholdConflict(
             id: mine.id, entityType: .groceryItem,
             mineTitle: mine.name, theirsTitle: theirs.name,
-            mineDetail: "Qty \(mine.quantity)\(mine.isChecked ? ", checked" : "")",
-            theirsDetail: "Qty \(theirs.quantity)\(theirs.isChecked ? ", checked" : "")",
+            mineDetail: HouseholdConflictSummary.groceryReviewDetail(mine, localID: memberId, currentRoster: roster),
+            theirsDetail: HouseholdConflictSummary.groceryReviewDetail(theirs, localID: memberId, currentRoster: roster),
             mineJSON: m, theirsJSON: t))
     }
     private func recordUserRecipeConflict(mine: UserRecipe, theirs: UserRecipe) {
@@ -2144,6 +2147,30 @@ nonisolated enum HouseholdInviteLink {
         }
         let code = HouseholdSync.normalize(codeSource)
         return ((6...16).contains(code.count) ? code : "", invite)
+    }
+}
+
+// MARK: - Explicit grocery conflict presentation
+nonisolated extension HouseholdConflictSummary {
+    static func groceryReviewDetail(_ item: LocalGroceryItem, localID: String,
+                                    currentRoster: [(id: String, name: String)],
+                                    now: Date = Date()) -> String {
+        var details = [grocery(item)]
+        let writer = writerName(id: item.lastWriterID, localID: localID, currentRoster: currentRoster)
+        if !writer.isEmpty { details.append("Edited by \(writer)") }
+        if let date = groceryReviewTimestamp(item.updatedAt, now: now) {
+            details.append(date.formatted(date: .abbreviated, time: .shortened))
+        }
+        return details.joined(separator: " · ")
+    }
+
+    static func groceryReviewTimestamp(_ milliseconds: Double, now: Date) -> Date? {
+        // Legacy rows use zero; seconds accidentally supplied as milliseconds would
+        // otherwise appear in 1970. Never replace missing or bad evidence with now.
+        let earliestMilliseconds: Double = 946_684_800_000 // 2000-01-01 UTC, before Stocked existed
+        guard milliseconds.isFinite, milliseconds >= earliestMilliseconds else { return nil }
+        let date = Date(timeIntervalSince1970: milliseconds / 1000)
+        return date <= now ? date : nil
     }
 }
 

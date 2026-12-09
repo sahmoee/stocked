@@ -948,6 +948,7 @@ struct HouseholdConflictReviewView: View {
                     Text(title).scaledFont(11, weight: .medium).foregroundStyle(session.themeSecondaryText)
                     Text(name).scaledFont(15, weight: .semibold).foregroundStyle(session.themeTextColor)
                     Text(detail).scaledFont(12).foregroundStyle(session.themeSecondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
                 Text("Keep").scaledFont(13, weight: .semibold).foregroundStyle(Color.stockedWhite)
