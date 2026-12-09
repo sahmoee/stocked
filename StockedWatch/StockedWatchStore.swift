@@ -176,6 +176,7 @@ import WatchConnectivity
         let old = "stocked.watch.timer." + state.id.uuidString
         UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [old])
         state = next
+        notice = nil
         guard let deadline = next.deadline else { return }
         request = Task { [weak self] in
             let allowed = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])) ?? false
@@ -186,7 +187,13 @@ import WatchConnectivity
             let content = UNMutableNotificationContent(); content.title = next.title; content.body = "Your Stocked timer is finished."; content.sound = .default
             let id = "stocked.watch.timer." + next.id.uuidString
             do { try await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: content, trigger: UNTimeIntervalNotificationTrigger(timeInterval: max(1,seconds), repeats: false))) }
-            catch { self.notice = "Timer is running, but its background alert could not be scheduled." }
+            catch {
+                // A cancelled request can finish late after a pause, reset or replacement.
+                // Its failure should not describe the new timer's alert status.
+                if !Task.isCancelled, self.state.id == next.id, self.state.deadline == deadline {
+                    self.notice = "Timer is running, but its background alert could not be scheduled."
+                }
+            }
             if Task.isCancelled || self.state.id != next.id { UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [id]) }
         }
     }
