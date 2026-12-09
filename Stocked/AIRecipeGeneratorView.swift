@@ -183,8 +183,8 @@ struct AIRecipeGeneratorView: View {
             .disabled(!canGenerate || isGenerating)
             .padding(.top, 4)
 
-            if !RecipeGeneratorAI.isAvailable {
-                Text("New AI recipes aren't available in this build. You can still browse, import, or write recipes.")
+            if !RecipeGeneratorAI.isOnDeviceAvailable {
+                Text("Recipe creation needs Apple Intelligence to be available on this device. You can still browse, import, or write recipes.")
                     .scaledFont(12)
                     .foregroundStyle(session.themeTextColor.opacity(0.7))
             }
@@ -192,7 +192,7 @@ struct AIRecipeGeneratorView: View {
     }
 
     private var canGenerate: Bool {
-        idea.trimmingCharacters(in: .whitespacesAndNewlines).count >= 3 && RecipeGeneratorAI.isAvailable
+        idea.trimmingCharacters(in: .whitespacesAndNewlines).count >= 3 && RecipeGeneratorAI.isOnDeviceAvailable
     }
 
     // MARK: - Result
@@ -202,6 +202,10 @@ struct AIRecipeGeneratorView: View {
             Text(r.title.recipeDisplayTitle)
                 .font(.stockedSerif(22, weight: .bold))
                 .foregroundStyle(session.themeTextColor)
+
+            Text("AI-generated. Check ingredients and quantities, especially for allergies, before cooking.")
+                .scaledFont(12)
+                .foregroundStyle(session.themeTextColor.opacity(0.8))
 
             HStack(spacing: 14) {
                 if !r.cookTime.isEmpty { metaPill(icon: "clock", text: r.cookTime) }
@@ -337,11 +341,11 @@ struct AIRecipeGeneratorView: View {
             mustUse: Array(mustUse),
             dietaryRules: DietaryGuard.Rules(allergens: session.guestStore.cookingProfile.allergens)
         )
-        if let recipe = await RecipeGeneratorAI.generate(idea: idea, options: opts) {
+        if let recipe = await RecipeGeneratorAI.generateOnDevice(idea: idea, options: opts) {
             motion.animate(.selection, intent: .opacity) { result = recipe }
             AppAnalytics.shared.log(.recipeImported)
         } else {
-            errorText = "Couldn't generate a recipe just now. Check your connection and try again."
+            errorText = "Couldn't make a recipe from that request. Try a shorter description or simpler ingredients."
         }
     }
 

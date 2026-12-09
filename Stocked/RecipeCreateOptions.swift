@@ -50,7 +50,7 @@ struct RecipeCreateOptionsSheet: View {
 
                     optionCard(icon: "sparkles", tint: session.accentColor,
                                title: "Create with AI",
-                               subtitle: RecipeGeneratorAI.isAvailable ? "Describe a dish, then review and save your recipe" : "Unavailable in this build") { choose(.ai) }
+                               subtitle: RecipeGeneratorAI.isOnDeviceAvailable ? "Create on this device, then review and save your recipe" : "Requires Apple Intelligence") { choose(.ai) }
 
                     optionCard(icon: "safari", tint: session.themeContrastAccent,
                                title: "Browse recipe websites",
