@@ -4,8 +4,9 @@ import Observation
 enum KitchenWatch {
     static func text(_ value: String, limit: Int) -> String { String(value.trimmingCharacters(in: .whitespacesAndNewlines).prefix(limit)) }
 }
-enum KitchenWatchDisk {
-    static func load<T: Decodable>(_ type: T.Type, name: String) throws -> T? { nil }
+@MainActor enum KitchenWatchDisk {
+    static var fixture: KitchenWatchTimerState?
+    static func load<T: Decodable>(_ type: T.Type, name: String) throws -> T? { fixture as? T }
     static func save<T: Encodable>(_ value: T, name: String) throws {}
 }
 @MainActor final class UNMutableNotificationContent {
@@ -21,14 +22,30 @@ struct UNTimeIntervalNotificationTrigger { let timeInterval: Double; let repeats
 @MainActor final class UNUserNotificationCenter {
     enum Option { case alert, sound }
     enum Failure: Error { case stale }
+    enum Authorization { case authorized, provisional, denied, notDetermined }
+    struct Settings { var authorizationStatus: Authorization }
+    struct Pending { var identifier: String }
+    var authorization = Authorization.authorized
+    var authorizationPrompts = 0
+    var pendingChecks = 0
+    var addCount: [String: Int] = [:]
     static let shared = UNUserNotificationCenter()
     static func current() -> UNUserNotificationCenter { shared }
     var pending = Set<String>()
     var started = Set<String>()
     var held: [String: CheckedContinuation<Void, Error>] = [:]
-    func requestAuthorization(options: [Option]) async throws -> Bool { true }
+    func requestAuthorization(options: [Option]) async throws -> Bool {
+        authorizationPrompts += 1
+        return true
+    }
+    func notificationSettings() async -> Settings { Settings(authorizationStatus: authorization) }
+    func pendingNotificationRequests() async -> [Pending] {
+        pendingChecks += 1
+        return pending.map { Pending(identifier: $0) }
+    }
     func add(_ request: UNNotificationRequest) async throws {
         started.insert(request.identifier)
+        addCount[request.identifier, default: 0] += 1
         try await withCheckedThrowingContinuation { held[request.identifier] = $0 }
         pending.insert(request.identifier)
     }
@@ -45,6 +62,52 @@ struct UNTimeIntervalNotificationTrigger { let timeInterval: Double; let repeats
     }
     @MainActor static func main() async {
         let center = UNUserNotificationCenter.shared
+        let future = KitchenWatchTimerState(deadline: Date().addingTimeInterval(120))
+        let restoredID = "stocked.watch.timer." + future.id.uuidString
+        KitchenWatchDisk.fixture = future
+        let restoredTimer = StockedWatchTimer()
+        guard restoredTimer.running, restoredTimer.state == future else { exit(20) }
+        await wait("missing restored alert scheduled", until: { center.held[restoredID] != nil })
+        guard center.authorizationPrompts == 0 else { exit(21) }
+        center.release(restoredID)
+        await wait("restored alert applied", until: { center.pending.contains(restoredID) })
+        let checks = center.pendingChecks
+        let withPending = StockedWatchTimer()
+        await wait("existing alert checked", until: { center.pendingChecks > checks })
+        for _ in 0..<40 { await Task.yield() }
+        guard withPending.running, center.addCount[restoredID] == 1, center.authorizationPrompts == 0 else { exit(22) }
+
+        center.pending = []
+        center.authorization = .notDetermined
+        let denied = StockedWatchTimer()
+        await wait("restored timer stays running without permission prompt", until: { denied.notice != nil })
+        guard denied.running, center.addCount[restoredID] == 1, center.authorizationPrompts == 0 else { exit(23) }
+
+        center.authorization = .authorized
+        let stale = StockedWatchTimer()
+        await wait("stale restore is held", until: { center.held[restoredID] != nil })
+        stale.pause()
+        stale.resume()
+        let resumedID = "stocked.watch.timer." + stale.state.id.uuidString
+        await wait("resume request is held", until: { center.held[resumedID] != nil })
+        center.release(resumedID)
+        await wait("resume request applied", until: { center.pending.contains(resumedID) })
+        center.release(restoredID)
+        for _ in 0..<40 { await Task.yield() }
+        guard center.pending == [resumedID], stale.notice == nil else { exit(24) }
+        stale.reset()
+
+        let countBeforeInactive = center.started.count
+        let checksBeforeInactive = center.pendingChecks
+        KitchenWatchDisk.fixture = KitchenWatchTimerState(deadline: Date().addingTimeInterval(-120))
+        let expired = StockedWatchTimer()
+        KitchenWatchDisk.fixture = KitchenWatchTimerState(deadline: nil, paused: 20)
+        let paused = StockedWatchTimer()
+        for _ in 0..<40 { await Task.yield() }
+        guard expired.finished, !paused.running, paused.remaining == 20,
+              center.started.count == countBeforeInactive, center.pendingChecks == checksBeforeInactive else { exit(25) }
+        print("Restore repairs the missing alert without requesting permission, reusing pending work, or arming inactive timers.")
+        KitchenWatchDisk.fixture = nil
         let timer = StockedWatchTimer()
         func id() -> String { "stocked.watch.timer." + timer.state.id.uuidString }
         timer.start(seconds: 30)
