@@ -101,6 +101,7 @@ nonisolated struct IngredientResolution: Identifiable, Codable, Sendable, Equata
     let name: String
     let amount: String          // human-readable display amount (already source-of-truth)
     let status: Status
+    var measuredShortfall: String? = nil
 
     var isUnresolvedRequired: Bool {
         switch status {
@@ -175,7 +176,11 @@ nonisolated struct ClassifiedRecipe: Identifiable, Codable, Sendable, Equatable 
     var availabilityGapsSummary: String {
         var parts: [String] = []
         if missingCount > 0 {
-            parts.append("Missing \(missingCount): \(missingNames.prefix(2).map { $0.displayNormalized }.joined(separator: ", "))")
+            let missing = resolutions.filter { $0.status == .missing }.prefix(2).map { line in
+                let name = line.name.displayNormalized
+                return line.measuredShortfall.map { "\(name) (\($0))" } ?? name
+            }
+            parts.append("Missing \(missingCount): \(missing.joined(separator: ", "))")
         }
         let uncertain = resolutions.compactMap { resolution -> String? in
             if case .unconfirmed = resolution.status { return resolution.name.displayNormalized }
@@ -252,6 +257,7 @@ nonisolated struct CookNowEngine: Sendable {
     private let inventoryNames: [String]           // in-stock item names (effectiveLevel > 0)
     private let allergens: [String]                // active, non-empty
     private let dislikes: [String]                 // household member dislikes/allergies, non-empty
+    private let quantityInventory: [LocalInventoryItem]?
     private let confirmedSubs: Set<String>         // session-confirmed "ingredient→substitute" keys
     private let overrides: [String: IngredientOverride]  // meal-only Kitchen Check corrections
 
@@ -283,7 +289,8 @@ nonisolated struct CookNowEngine: Sendable {
          allergens: [String] = [],
          dislikes: [String] = [],
          confirmedSubstitutions: Set<String> = [],
-         overrides: [String: IngredientOverride] = [:]) {
+         overrides: [String: IngredientOverride] = [:],
+         quantityInventory: [LocalInventoryItem]? = nil) {
         self.recipes = recipes
         self.inventoryNames = inStockNames
         self.inStockIndex = KitchenAvailability.index(
@@ -291,6 +298,7 @@ nonisolated struct CookNowEngine: Sendable {
         )
         self.allergens = allergens.map { $0.lowercased().trimmingCharacters(in: .whitespaces) }.filter { $0.count > 1 }
         self.dislikes = dislikes.map { $0.lowercased().trimmingCharacters(in: .whitespaces) }.filter { $0.count > 1 }
+        self.quantityInventory = quantityInventory
         self.confirmedSubs = confirmedSubstitutions
         self.overrides = overrides
     }
@@ -316,6 +324,10 @@ nonisolated struct CookNowEngine: Sendable {
     /// Stable key for a confirmed substitution decision.
     static func substitutionKey(ingredient: String, substitute: String) -> String {
         "\(ingredient.lowercased().trimmingCharacters(in: .whitespaces))::\(substitute.lowercased().trimmingCharacters(in: .whitespaces))"
+    }
+
+    private static func ingredientKey(_ name: String) -> String {
+        name.lowercased().trimmingCharacters(in: .whitespaces)
     }
 
     // MARK: Substitute resolution
@@ -369,7 +381,7 @@ nonisolated struct CookNowEngine: Sendable {
             // "I have this" resolves it, "I'm out"/"not enough" removes the direct
             // stock claim (substitutes below may still apply), "not sure" surfaces
             // as visible uncertainty and conservatively counts against readiness.
-            let ov = overrides[ing.name.lowercased().trimmingCharacters(in: .whitespaces)]
+            let ov = overrides[Self.ingredientKey(ing.name)]
             switch ov {
             case .haveIt, .enough:
                 resolutions.append(.init(name: ing.name, amount: ing.amount, status: .inStock))
@@ -400,6 +412,35 @@ nonisolated struct CookNowEngine: Sendable {
             resolutions.append(.init(name: ing.name, amount: ing.amount, status: .missing))
         }
 
+        if let inventory = quantityInventory {
+            // Reuse Finder's per-recipe pool so repeated lines can't spend the
+            // same inventory twice. Explicit meal-only confirmations still win.
+            let directIndices = resolutions.indices.filter { index in
+                guard resolutions[index].status == .inStock else { return false }
+                let key = Self.ingredientKey(resolutions[index].name)
+                return overrides[key] == nil
+            }
+            if !directIndices.isEmpty {
+                let lines = FinderData.quantityLines(directIndices.map { recipe.ingredients[$0] }, inventory: inventory)
+                for (index, match) in zip(directIndices, lines) {
+                    let row = resolutions[index]
+                    switch match.line {
+                    case .covered:
+                        break
+                    case .verifyQuantity:
+                        resolutions[index] = .init(name: row.name, amount: row.amount, status: .unconfirmed)
+                    case .missingUnmeasured:
+                        resolutions[index] = .init(name: row.name, amount: row.amount, status: .missing)
+                    case let .shortfall(family, amount):
+                        let unit = family == "weight" ? "g" : family == "volume" ? "mL" : ""
+                        let rounded = (amount * 100).rounded(.up) / 100
+                        let display = unit.isEmpty ? rounded.clean : "\(rounded.clean) \(unit)"
+                        resolutions[index] = .init(name: row.name, amount: row.amount, status: .missing,
+                                                   measuredShortfall: display)
+                    }
+                }
+            }
+        }
         let readiness = tier(for: resolutions)
         return ClassifiedRecipe(recipe: recipe, readiness: readiness, resolutions: resolutions)
     }

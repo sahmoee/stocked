@@ -57,6 +57,36 @@ final class AdaptiveCookingTests: XCTestCase {
         XCTAssertEqual(engine.classify(recipe) { _ in [] }.readiness, .excluded)
     }
 
+    func testCookNowDoesNotSpendTheSameInventoryTwice() {
+        var recipe = UserRecipe(title: "Roasted carrots")
+        recipe.ingredients = [
+            .init(name: "carrots", amount: "2", quantity: 2),
+            .init(name: "carrots", amount: "2", quantity: 2)
+        ]
+        let inventory = [LocalInventoryItem(name: "carrots", quantity: 3)]
+        let engine = CookNowEngine(recipes: [recipe], inStockNames: ["carrots"], quantityInventory: inventory)
+        let row = engine.classify(recipe) { _ in [] }
+        XCTAssertEqual(row.readiness, .missingOne)
+        XCTAssertEqual(row.resolutions.last?.measuredShortfall, "1")
+        XCTAssertTrue(row.availabilityGapsSummary.contains("(1)"))
+        XCTAssertFalse(row.canShowReadyWithoutPlanChanges)
+    }
+
+    func testCookNowIncompatiblePantryQuantityIsNotReadyWithoutKitchenConfirmation() {
+        var recipe = UserRecipe(title: "Tomato soup")
+        recipe.ingredients = [.init(name: "tomatoes", amount: "1 cup", quantity: 1, unit: "cup")]
+        let inventory = [LocalInventoryItem(name: "tomatoes", quantity: 2)]
+        let engine = CookNowEngine(recipes: [recipe], inStockNames: ["tomatoes"], quantityInventory: inventory)
+        let row = engine.classify(recipe) { _ in [] }
+        XCTAssertEqual(row.resolutions.first?.status, .unconfirmed)
+        XCTAssertNil(row.resolutions.first?.measuredShortfall)
+        XCTAssertFalse(row.canShowReadyWithoutPlanChanges)
+
+        let checked = CookNowEngine(recipes: [recipe], inStockNames: ["tomatoes"],
+                                    overrides: ["tomatoes": .enough], quantityInventory: inventory)
+        XCTAssertTrue(checked.classify(recipe) { _ in [] }.canShowReadyWithoutPlanChanges)
+    }
+
     // MARK: - SideSuggestionEngine
 
     func testSideSuggestionsRespectRemainingWindow() {

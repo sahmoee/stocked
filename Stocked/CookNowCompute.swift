@@ -356,6 +356,7 @@ enum CookNowCompute {
         let discover: [OnlineRecipe]
         let includeDerived: Bool
         let inventoryTokens: Set<String>
+        let inventory: [LocalInventoryItem]
         let inStock: [String]
         let substituteStock: [String]
         let availableNames: Set<String>
@@ -412,6 +413,7 @@ enum CookNowCompute {
                      discover: suppliedRecipes == nil ? OnlineRecipesLoader.shared.recipes : [],
                      includeDerived: suppliedRecipes == nil,
                      inventoryTokens: RecipeAdapter.screenTokens(inStock.joined(separator: " ")),
+                     inventory: store.inventoryItems,
                      inStock: inStock,
                      substituteStock: store.inventoryItems.filter { $0.level > 0 }.map { $0.name.lowercased() },
                      availableNames: availableNames, allergens: allergens, dislikes: dislikes,
@@ -496,7 +498,8 @@ enum CookNowCompute {
             allergens: input.allergens,
             dislikes: input.dislikes,
             confirmedSubstitutions: input.confirmed,
-            overrides: input.overrides
+            overrides: input.overrides,
+            quantityInventory: input.inventory
         )
 
         var classified: [ClassifiedRecipe] = []
@@ -571,7 +574,8 @@ enum CookNowCompute {
             allergens: (store.cookingProfile.allergens + family.activeAllergens).filter { !$0.isEmpty },
             dislikes: family.profiles.filter(\.isPresent).flatMap(\.dislikes),
             confirmedSubstitutions: session?.confirmedSubstitutionKeys ?? [],
-            overrides: session?.overridesSnapshotForEngine ?? [:]
+            overrides: session?.overridesSnapshotForEngine ?? [:],
+            quantityInventory: store.inventoryItems
         )
         let classified = engine.classify(recipe) { name in
             lookup[name.lowercased().trimmingCharacters(in: .whitespaces), default: []]
