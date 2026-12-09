@@ -103,6 +103,20 @@ final class RecipeFinderIntegrationTests: XCTestCase {
         let result = FinderData.coverage([optional, unknown], inventory: [rice])
         XCTAssertEqual(result.required, 1); XCTAssertEqual(result.have, 1); XCTAssertEqual(result.uncertain, 1)
     }
+    func testMeasuredShortfallDoesNotReuseAllocatedStockOrUnknownQuantities() {
+        let weight = FinderQuantityPool.Stock(family: "weight", amount: 500)
+        let volume = FinderQuantityPool.Stock(family: "volume", amount: 200)
+        let first = FinderQuantityPool.Need(family: "weight", amount: 300, matchingStock: [0, 0])
+        let later = FinderQuantityPool.Need(family: "weight", amount: 350, matchingStock: [0])
+        XCTAssertEqual(FinderQuantityPool.lineCoverage(stock: [weight], needs: [first, later]),
+                       [.covered, .shortfall(family: "weight", amount: 150)])
+        let mixed = FinderQuantityPool.Need(family: "weight", amount: 350, matchingStock: [0, 1])
+        let unknown = FinderQuantityPool.Need(family: nil, amount: nil, matchingStock: [1])
+        let absent = FinderQuantityPool.Need(family: "count", amount: 1, matchingStock: [])
+        XCTAssertEqual(FinderQuantityPool.lineCoverage(stock: [weight, volume], needs: [first, mixed, unknown, absent]),
+                       [.covered, .verifyQuantity, .verifyQuantity, .shortfall(family: "count", amount: 1)])
+    }
+
     func testFinderCardDistinguishesConfirmedFromUncertainCoverage() {
         var recipe = UserRecipe(title: "Test soup")
         recipe.ingredients = [

@@ -81,17 +81,48 @@ nonisolated enum FinderDuration {
 nonisolated enum FinderQuantityPool {
     struct Stock: Sendable { var family: String; var amount: Double }
     struct Need: Sendable { var family: String?; var amount: Double?; var matchingStock: [Int] }
-    static func coverage(stock: [Stock], needs: [Need]) -> (required: Int, have: Int, uncertain: Int) {
-        var remaining = stock.map { max(0, $0.amount) }, have = 0, uncertain = 0
-        for need in needs {
-            let candidates = need.matchingStock.filter { stock.indices.contains($0) && remaining[$0] > 0 }
-            guard !candidates.isEmpty else { continue }
-            guard let amount = need.amount, amount > 0, let family = need.family else { have += 1; uncertain += 1; continue }
+    enum Line: Equatable, Sendable {
+        case covered
+        case verifyQuantity
+        case missingUnmeasured
+        case shortfall(family: String, amount: Double)
+    }
+
+    /// The purchasing UI can use measured shortfalls only; verifyQuantity
+    /// deliberately cannot turn an unknown conversion into a grocery amount.
+    static func lineCoverage(stock: [Stock], needs: [Need]) -> [Line] {
+        var remaining = stock.map { $0.amount.isFinite ? max(0, $0.amount) : 0 }
+        return needs.map { need in
+            var seen = Set<Int>()
+            let candidates = need.matchingStock.filter {
+                stock.indices.contains($0) && remaining[$0] > 0 && seen.insert($0).inserted
+            }
+            guard let amount = need.amount, amount.isFinite, amount > 0,
+                  let family = need.family else {
+                return candidates.isEmpty ? .missingUnmeasured : .verifyQuantity
+            }
             let compatible = candidates.filter { stock[$0].family == family }
-            guard !compatible.isEmpty else { have += 1; uncertain += 1; continue }
             var required = amount
-            for index in compatible { let used = min(remaining[index], required); remaining[index] -= used; required -= used }
-            if required <= 0.0001 { have += 1 }
+            for index in compatible {
+                let used = min(remaining[index], required)
+                remaining[index] -= used
+                required -= used
+            }
+            if required <= 0.0001 && required < amount { return .covered }
+            if compatible.count != candidates.count { return .verifyQuantity }
+            return .shortfall(family: family, amount: required)
+        }
+    }
+
+    static func coverage(stock: [Stock], needs: [Need]) -> (required: Int, have: Int, uncertain: Int) {
+        var have = 0
+        var uncertain = 0
+        for line in lineCoverage(stock: stock, needs: needs) {
+            switch line {
+            case .covered: have += 1
+            case .verifyQuantity: have += 1; uncertain += 1
+            case .missingUnmeasured, .shortfall: break
+            }
         }
         return (needs.count, have, uncertain)
     }
