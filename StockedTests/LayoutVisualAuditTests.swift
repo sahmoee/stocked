@@ -181,6 +181,16 @@ final class LayoutVisualAuditTests: XCTestCase {
         #endif
     }
 
+    private var presentedThemeMatrix: [(name: String, light: StockedLightTheme,
+                                        dark: Bool, size: DynamicTypeSize)] {
+        let palettes: [(String, StockedLightTheme, Bool)] = [
+            ("pastel", .pastel, false), ("tan", .tan, false), ("dark", .tan, true)
+        ]
+        return palettes.flatMap { name, light, dark in
+            [(name, light, dark, .large), (name + "-ax5", light, dark, .accessibility5)]
+        }
+    }
+
     func testSettingsPresentsWithoutCoveringTheSourceScreen() async throws {
         #if !targetEnvironment(simulator)
         throw XCTSkip("Use a disposable simulator.")
@@ -193,13 +203,14 @@ final class LayoutVisualAuditTests: XCTestCase {
         let previousLight = session.lightTheme
         let previousDark = session.isDarkMode
         defer { session.lightTheme = previousLight; session.isDarkMode = previousDark }
-        for (theme, dark, name) in [(StockedLightTheme.pastel, false, "pastel"), (.tan, false, "tan"), (.tan, true, "dark")] {
-            session.lightTheme = theme
+        for (name, light, dark, size) in presentedThemeMatrix {
+            session.lightTheme = light
             session.isDarkMode = dark
             let source = NavigationStack { HomeView() }
                 .sheet(isPresented: .constant(true)) { StockedSettingsSheet() }
-            try await capture("settings-over-home-\(name)", session: session, typeSize: .large,
-                              requireRenderedBody: true, expectPartialSheet: true, view: AnyView(source))
+            try await capture("settings-over-home-\(name)", session: session, typeSize: size,
+                              requireRenderedBody: true, expectPartialSheet: !size.isAccessibilitySize,
+                              waitForSheet: true, view: AnyView(source))
         }
         #endif
     }
@@ -216,9 +227,7 @@ final class LayoutVisualAuditTests: XCTestCase {
         let previous = session.isDarkMode
         let previousLight = session.lightTheme
         defer { session.isDarkMode = previous; session.lightTheme = previousLight }
-        for (name, light, dark, size) in [("pastel", StockedLightTheme.pastel, false, DynamicTypeSize.large),
-                                          ("tan", .tan, false, .large),
-                                          ("dark-ax5", .tan, true, .accessibility5)] {
+        for (name, light, dark, size) in presentedThemeMatrix {
             session.lightTheme = light
             session.isDarkMode = dark
             try await capture("photo-add-widgets-\(name)", session: session, typeSize: size,
@@ -241,9 +250,7 @@ final class LayoutVisualAuditTests: XCTestCase {
         let previous = session.isDarkMode
         let previousLight = session.lightTheme
         defer { session.isDarkMode = previous; session.lightTheme = previousLight }
-        for (name, light, dark, size) in [("pastel", StockedLightTheme.pastel, false, DynamicTypeSize.large),
-                                          ("tan", .tan, false, .large),
-                                          ("dark-ax5", .tan, true, .accessibility5)] {
+        for (name, light, dark, size) in presentedThemeMatrix {
             session.lightTheme = light
             session.isDarkMode = dark
             try await capture("photo-add-item-\(name)", session: session, typeSize: size,
