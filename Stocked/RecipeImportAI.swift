@@ -77,6 +77,7 @@ nonisolated enum RecipeImportAI {
     actor StructuringSession {
         private let defaults: UserDefaults?
         private let hosted: @Sendable (String) async -> AIRecipe?
+        private var requests: [String: Task<AIRecipe?, Never>] = [:]
 
         init(suiteName: String?, hosted: @escaping @Sendable (String) async -> AIRecipe?) {
             if let suiteName {
@@ -94,9 +95,27 @@ nonisolated enum RecipeImportAI {
             // A recipe can change quantities or directions without changing the URL.
             let key = RecipeImportAI.cacheKey(for: trimmed)
             if let hit = RecipeImportAI.loadCached(key, defaults: defaults) { return hit }
-            guard let recipe = await hosted(trimmed), recipe.isUsable else { return nil }
-            RecipeImportAI.saveCached(key, recipe, defaults: defaults)
-            return Task.isCancelled ? nil : recipe
+
+            let request: Task<AIRecipe?, Never>
+            if let pending = requests[key] {
+                request = pending
+            } else {
+                // The session owns the bounded request. A viewer leaving the
+                // screen does not cancel a request another viewer is awaiting.
+                request = Task { await fetch(trimmed, key: key) }
+                requests[key] = request
+            }
+            let result = await request.value
+            return Task.isCancelled ? nil : result
+        }
+
+        private func fetch(_ text: String, key: String) async -> AIRecipe? {
+            defer { requests[key] = nil }
+            // The Worker already handles schema repair; don't retry paid work
+            // here or cache a failed/malformed result.
+            guard let recipe = await hosted(text), recipe.isUsable else { return nil }
+            if let defaults { RecipeImportAI.saveCached(key, recipe, defaults: defaults) }
+            return recipe
         }
     }
 

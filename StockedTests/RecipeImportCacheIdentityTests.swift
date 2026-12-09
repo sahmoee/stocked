@@ -54,6 +54,71 @@ final class RecipeImportCacheIdentityTests: XCTestCase {
         XCTAssertEqual(b?.title, "Rice")
     }
 
+    func testCanceledFollowerDoesNotCancelSharedWork() async throws {
+        let name = "stocked.test.recipe-cancel." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let requests = GatedRequests()
+        let session = RecipeImportAI.StructuringSession(suiteName: name) { text in
+            await requests.result(for: text)
+        }
+        let text = "Ingredients: 2 cups rice. Cook for 30 minutes."
+        let first = Task { await session.structure(rawText: text) }
+        await requests.waitForFirstRequest()
+        let follower = Task { await session.structure(rawText: text) }
+        try? await Task.sleep(for: .milliseconds(50))
+        follower.cancel()
+        await requests.release()
+        let firstValue = await first.value
+        let followerValue = await follower.value
+        let cached = await session.structure(rawText: text)
+        let count = await requests.count
+        XCTAssertEqual(firstValue?.title, "Rice")
+        XCTAssertNil(followerValue)
+        XCTAssertEqual(cached?.title, "Rice")
+        XCTAssertEqual(count, 1)
+    }
+
+    func testDifferentSessionsDoNotShareProviderOrCacheAndFailureCanRetry() async throws {
+        let aName = "stocked.test.recipe-a." + UUID().uuidString
+        let bName = "stocked.test.recipe-b." + UUID().uuidString
+        let aDefaults = try XCTUnwrap(UserDefaults(suiteName: aName))
+        let bDefaults = try XCTUnwrap(UserDefaults(suiteName: bName))
+        defer {
+            aDefaults.removePersistentDomain(forName: aName)
+            bDefaults.removePersistentDomain(forName: bName)
+        }
+        let aRequests = RetryRequests()
+        let a = RecipeImportAI.StructuringSession(suiteName: aName) { _ in
+            await aRequests.result()
+        }
+        let b = RecipeImportAI.StructuringSession(suiteName: bName) { _ in
+            var recipe = AIRecipe()
+            recipe.title = "Separate result"
+            return recipe
+        }
+        let text = "Ingredients: 2 cups rice. Cook for 30 minutes."
+        let missing = await a.structure(rawText: text)
+        let separate = await b.structure(rawText: text)
+        let recovered = await a.structure(rawText: text)
+        let count = await aRequests.count
+        XCTAssertNil(missing)
+        XCTAssertEqual(separate?.title, "Separate result")
+        XCTAssertEqual(recovered?.title, "Retry result")
+        XCTAssertEqual(count, 2)
+    }
+
+    private actor RetryRequests {
+        private(set) var count = 0
+        func result() -> AIRecipe? {
+            count += 1
+            guard count > 1 else { return nil }
+            var recipe = AIRecipe()
+            recipe.title = "Retry result"
+            return recipe
+        }
+    }
+
     private actor GatedRequests {
         private(set) var count = 0
         private var open = false
