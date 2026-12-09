@@ -37,3 +37,5 @@ demonstrates a migration is necessary.
 - 468 cumulative evidence: 36 additional offline household, merge, fake iCloud transfer, and disk-write recovery tests on each simulator; not a live household sync test. Watch timer policy and nested signature were checked; on-wrist disconnected alerts remain unverified.
 - Mac importer recovery reviewed offline; public catalogue parity remains unverified and the public product draft does not submit. Share only after authenticated release-channel, photo-rights, and opt-in checks. Keep this separate from local reliability.
 - iPadOS rejected app-requested rotation in the simulator’s current windowing mode. The 1,024 × 744 viewport fixture separately checks Home and Settings reflow only. Actual rotated-device and native sheet placement verification remain open.
+
+- Wide iPad Home and Settings fixture completed without skips. Review caught the hero image taking priority over kitchen counts at the largest text setting; an isolated accessibility fix is in retest. Native rotation is still a separate gate.

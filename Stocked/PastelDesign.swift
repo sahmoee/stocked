@@ -209,12 +209,21 @@ struct StockedPastelHome: View {
                                                         dark: dark, lightTheme: session.lightTheme)
         return VStack(alignment: .leading, spacing: 8) {
             greeting.padding(.horizontal, 10)
-            Color.clear
-                .aspectRatio(layout.contentWidth >= 760 ? 2.0 : 2.15, contentMode: .fit)
-                .background { StockedCoverPhoto(assetName: name, alignment: .bottom) }
-                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            if Self.showsHeroArtwork(in: layout) {
+                Color.clear
+                    .aspectRatio(layout.contentWidth >= 760 ? 2.0 : 2.15, contentMode: .fit)
+                    .background { StockedCoverPhoto(assetName: name, alignment: .bottom) }
+                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .accessibilityHidden(true)
+            }
         }
         .coachmarkAnchor("home.greeting")
+    }
+
+    /// Keep the decorative hero at ordinary text sizes. On a short, wide
+    /// accessibility viewport, give the kitchen counts that vertical space.
+    static func showsHeroArtwork(in layout: StockedLayoutMetrics) -> Bool {
+        !layout.isAccessibilityText || layout.contentWidth < 760 || layout.contentHeight >= 800
     }
 
     private var greeting: some View {

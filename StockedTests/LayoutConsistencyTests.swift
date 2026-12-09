@@ -9,6 +9,20 @@ final class LayoutConsistencyTests: XCTestCase {
         XCTAssertNotNil(UIImage(systemName: FinderChoice.sideDish.icon))
     }
 
+    func testStockedHomePrioritizesKitchenCountsInShortWideAccessibilityLayouts() {
+        let wide = StockedLayoutMetrics(width: 1024, height: 744,
+            isAccessibilityText: false, interfaceScale: 1)
+        XCTAssertTrue(StockedPastelHome.showsHeroArtwork(in: wide))
+        var accessible = wide
+        accessible.isAccessibilityText = true
+        XCTAssertFalse(StockedPastelHome.showsHeroArtwork(in: accessible))
+        accessible.height = 1133
+        XCTAssertTrue(StockedPastelHome.showsHeroArtwork(in: accessible))
+        accessible.width = 390
+        accessible.height = 744
+        XCTAssertTrue(StockedPastelHome.showsHeroArtwork(in: accessible))
+    }
+
     func testNarrowSheetDoesNotKeepAnOversizedMinimumColumnWidth() {
         for width: CGFloat in [180, 240, 320] {
             let metrics = StockedLayoutMetrics(width: width, height: 600,
