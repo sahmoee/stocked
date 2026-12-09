@@ -596,9 +596,13 @@ struct RecipeFinderView: View {
         if let time = hit.record.totalMinutes { Label("\(time) min", systemImage: "clock") }
         if hit.recipe.isFavorited { Label("Saved", systemImage: "heart.fill") }
         if hit.record.required > 0 {
-          Text("You have \(hit.record.have) of \(hit.record.required) ingredients")
-          if hit.record.missing > 0 { Text("Missing \(hit.record.missing) ingredients") }
-          if hit.record.uncertain > 0 { Text("Check \(hit.record.uncertain) quantities") }
+          Text("Enough on hand for \(hit.record.confirmedHave) of \(hit.record.required) ingredients")
+          if hit.record.missing > 0 {
+            Text(hit.record.missing == 1 ? "1 ingredient short" : "\(hit.record.missing) ingredients short")
+          }
+          if hit.record.uncertain > 0 {
+            Text(hit.record.uncertain == 1 ? "Check 1 quantity" : "Check \(hit.record.uncertain) quantities")
+          }
         }
       }.font(.stocked(.caption)).padding(RecipeCardStyle.padding).frame(
         maxWidth: .infinity, alignment: .leading)

@@ -103,6 +103,27 @@ final class RecipeFinderIntegrationTests: XCTestCase {
         let result = FinderData.coverage([optional, unknown], inventory: [rice])
         XCTAssertEqual(result.required, 1); XCTAssertEqual(result.have, 1); XCTAssertEqual(result.uncertain, 1)
     }
+    func testFinderCardDistinguishesConfirmedFromUncertainCoverage() {
+        var recipe = UserRecipe(title: "Test soup")
+        recipe.ingredients = [
+            RecipeIngredient(name: "rice", amount: "500 g", quantity: 500, unit: "g"),
+            RecipeIngredient(name: "salt", amount: "to taste"),
+            RecipeIngredient(name: "carrot", amount: "1", quantity: 1, unit: nil)
+        ]
+        var rice = LocalInventoryItem(name: "Rice")
+        rice.level = 1; rice.quantity = 1; rice.sizeAmount = 1; rice.sizeUnit = "kg"
+        var salt = LocalInventoryItem(name: "Salt")
+        salt.level = 1; salt.quantity = 1
+        var filters = FinderFilters()
+        filters[.kitchen] = [.mostlyHave]
+        let row = FinderData.record(recipe, entry: nil, history: [], inventory: [rice, salt], filters: filters)
+        XCTAssertEqual(row.required, 3)
+        XCTAssertEqual(row.have, 2, "Discovery still includes a name-only match")
+        XCTAssertEqual(row.confirmedHave, 1, "Cards only count quantities backed by inventory")
+        XCTAssertEqual(row.uncertain, 1)
+        XCTAssertEqual(row.missing, 1)
+        XCTAssertFalse(row.ready)
+    }
     func testSourceMetadataAndUnknownTimeAreNotFabricated() {
         var recipe = UserRecipe(title: "Soup")
         recipe.cookTime = "15 min" // prep time is unknown: cannot assume zero.

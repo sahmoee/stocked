@@ -287,6 +287,8 @@ nonisolated struct FinderRecord: Identifiable, Sendable {
     var have = 0
     var uncertain = 0
     var hasAllergenConflict = false
+    /// Matching unknown quantities contribute to discovery, but are not confirmed on hand.
+    var confirmedHave: Int { max(0, min(required, have) - uncertain) }
     var missing: Int { max(0, required - have) }
     var ready: Bool { required > 0 && missing == 0 && uncertain == 0 }
 }
