@@ -421,14 +421,14 @@ struct CookNowHomeView: View {
                                      cta: "See meals",
                                      enabled: snapshot.metrics.readyNowTotal > 0) { contextDestination = .ready }
                         metricColumn(count: snapshot.metrics.almostReady,
-                                     title: "need a bigger shop",
-                                     sub: snapshot.metrics.almostReady > 0 ? "Missing 3 or more items" : "",
+                                     title: "closest matches",
+                                     sub: snapshot.metrics.almostReady > 0 ? "Check what’s still needed" : "",
                                      cta: "See meals",
                                      enabled: snapshot.metrics.almostReady > 0) { contextDestination = .almost }
                     } else {
                         metricColumn(count: snapshot.metrics.almostReady,
-                                     title: "need a bigger shop",
-                                     sub: "Missing 3 or more items",
+                                     title: "closest matches",
+                                     sub: "Check what’s still needed",
                                      cta: "See meals",
                                      enabled: true) { contextDestination = .almost }
                         metricColumn(count: snapshot.metrics.readyNowTotal,
