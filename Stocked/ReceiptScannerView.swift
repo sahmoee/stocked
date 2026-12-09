@@ -1339,7 +1339,7 @@ extension ReceiptScannerView {
 
     /// Every parse path (photo, OCR text, offline fallback) lands here, so a second
     /// page of a long receipt is appended to the reviewed list instead of replacing it.
-    private func receiptRetryKey(_ line: ReceiptLineItem) -> String {
+    nonisolated private func receiptRetryKey(_ line: ReceiptLineItem) -> String {
         let raw = FoodNameMatcher.normalized(line.rawText)
         return raw.isEmpty ? FoodNameMatcher.normalized(line.resolved) : raw
     }
