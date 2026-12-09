@@ -278,9 +278,7 @@ private struct ReadyToCoookRecipeRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-          NavigationLink(destination: RecipeOverviewView(
-            title: recipe.title, servings: 2, ingredients: recipe.ingredients,
-            imageURL: recipe.imageURL, imageData: recipe.imageData)
+          NavigationLink(destination: RecipeOverviewView(readyRecipe: recipe.classified.recipe)
         ) {
             HStack(spacing: 14) {
                 iconView
@@ -498,5 +496,13 @@ nonisolated struct ReadyGroceryItem: Equatable, Sendable {
             }
         }
         return out
+    }
+}
+
+// Ready to Cook uses this entry point so the selected recipe is the handoff.
+extension RecipeOverviewView {
+    init(readyRecipe: UserRecipe) {
+        self.init(title: readyRecipe.title, servings: 2, ingredients: readyRecipe.ingredientNames,
+                  imageURL: readyRecipe.imageURL, imageData: readyRecipe.imageData)
     }
 }
