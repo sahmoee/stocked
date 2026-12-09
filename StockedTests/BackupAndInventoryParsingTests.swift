@@ -7,6 +7,17 @@ import XCTest
 /// inventory phrase parser (InventoryChangeProposal.swift) that the existing suites don't.
 final class BackupAndInventoryParsingTests: XCTestCase {
 
+  @MainActor
+  func testLocalTransferManagerOpensWithoutCloudKitEntitlements() throws {
+    guard StockedOfflineFixtureMode.enabled else {
+      throw XCTSkip("Run without CloudKit entitlements in the disposable offline simulator.")
+    }
+    let transfer = KitchenTransferManager()
+    XCTAssertFalse(transfer.isImporting)
+    XCTAssertFalse(transfer.isExporting)
+    XCTAssertEqual(transfer.iCloudStatus, "Not checked")
+  }
+
   // MARK: - KitchenBackupCodec
 
   func testBackupSealedWithOneKeyCannotBeOpenedWithAnother() throws {

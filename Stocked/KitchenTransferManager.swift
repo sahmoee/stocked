@@ -535,8 +535,9 @@ nonisolated enum KitchenBackupKeyStore {
 @MainActor
 class KitchenTransferManager {
     nonisolated deinit {}
-    // Explicit container ID — must match the single entry in Stocked.entitlements
-    private let cloudContainer = CKContainer(identifier: "iCloud.Stocked")
+    // Opening Kitchen Transfer or using Files should not initialize CloudKit.
+    // Create the explicitly entitled container only when a cloud operation needs it.
+    @ObservationIgnored private lazy var cloudContainer = CKContainer(identifier: "iCloud.Stocked")
 
     // #5: Normalized dedup key — trims, lowercases, and collapses internal whitespace so
     // "Whole Milk", "whole milk ", and "whole  milk" all dedupe as the same item.
