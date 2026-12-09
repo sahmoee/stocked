@@ -35,9 +35,11 @@ nonisolated enum RecipeGeneratorAI {
         var dietaryRules: DietaryGuard.Rules = .none
     }
 
+    @MainActor
     static var isOnDeviceAvailable: Bool { AppleOnDeviceAI.isAvailable }
 
     /// Explicit, local-only recipe creation. Never falls back to a cloud provider.
+    @MainActor
     static func generateOnDevice(idea rawIdea: String, options: Options) async -> GeneratedRecipe? {
         #if canImport(FoundationModels)
         guard isOnDeviceAvailable, !Task.isCancelled,
