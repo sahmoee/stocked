@@ -52,7 +52,7 @@ enum CookNowCompute {
         var readyNow: [ClassifiedRecipe] = []
         /// Recipes with an in-stock substitution awaiting review (also Ready Now).
         var needsReview: [ClassifiedRecipe] = []
-        /// Almost Ready: three or more unresolved after substitutions, closest first.
+        /// Closest matches: incomplete plans or reserved stock, closest first.
         var almostReady: [ClassifiedRecipe] = []
         /// Compatibility alias for the three-plus population.
         var morePossibilities: [ClassifiedRecipe] = []
@@ -74,10 +74,11 @@ enum CookNowCompute {
             }
             // RL-004 reservations sink below equally-ready free recipes; the use-soon score only breaks
             // ties after readiness (see UseUpScore.ranksBefore).
-            readyNow = classified.filter { $0.isActionableCookNowOption }.sorted { UseUpScore.ranksBefore(key($0), key($1)) }
+            readyNow = classified.filter(\.canShowReadyWithoutPlanChanges)
+                .sorted { UseUpScore.ranksBefore(key($0), key($1)) }
             needsReview = classified.filter { $0.readiness == .swapNeedsReview }
-            almostReady = classified.filter { $0.readiness != .excluded && $0.unresolvedCount >= 3 }
-                .sorted { $0.unresolvedCount < $1.unresolvedCount }
+            almostReady = classified.filter(\.isClosestCookNowOption)
+                .sorted { UseUpScore.ranksBefore(key($0), key($1)) }
             morePossibilities = CookNowEngine.morePossibilities(in: classified)
         }
     }
@@ -324,7 +325,7 @@ enum CookNowCompute {
         let sessionKey = sessionComponent(session)
         let dayStamp = UseUpScore.dayStamp(now: Date(), calendar: Calendar.current)
         return await Task.detached(priority: .utility) {
-            var parts = ["cook-now-output-v4", scope, dayStamp]
+            var parts = ["cook-now-output-v5", scope, dayStamp]
             parts += inventory.sorted { $0.id.uuidString < $1.id.uuidString }.map {
             "i|\($0.id)|\($0.updatedAt)|\($0.name.lowercased())|\($0.quantity)|\($0.level)|\($0.quantityUsed ?? -1)|\($0.sizeAmount ?? -1)|\($0.sizeUnit ?? "")|\($0.expirationDate?.timeIntervalSince1970 ?? -1)"
             }

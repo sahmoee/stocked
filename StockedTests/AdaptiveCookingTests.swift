@@ -87,6 +87,33 @@ final class AdaptiveCookingTests: XCTestCase {
         XCTAssertTrue(checked.classify(recipe) { _ in [] }.canShowReadyWithoutPlanChanges)
     }
 
+    func testCookNowRejectsExpiredSwapEvenIfResolverAndSessionStillListIt() {
+        var recipe = UserRecipe(title: "Oat porridge")
+        recipe.ingredients = [.init(name: "oat milk", amount: "1 cup")]
+        let inventory = [LocalInventoryItem(name: "rice milk", expirationDate: Date(timeIntervalSince1970: 0))]
+        let engine = CookNowEngine(recipes: [recipe], inStockNames: ["rice milk"],
+            confirmedSubstitutions: [CookNowEngine.substitutionKey(ingredient: "oat milk", substitute: "rice milk")],
+            quantityInventory: inventory)
+        XCTAssertEqual(engine.classify(recipe) { _ in ["rice milk"] }.readiness, .missingOne)
+    }
+
+    func testCookNowMetricOnlyCountsReadyRowsAndPreservesClosestMatches() {
+        let recipe = UserRecipe(title: "Soup")
+        let ready = ClassifiedRecipe(recipe: recipe, readiness: .exact,
+                                     resolutions: [.init(name: "stock", amount: "1 cup", status: .inStock)])
+        var reserved = ready
+        reserved.usesReserved = ["stock"]
+        let near = ClassifiedRecipe(recipe: recipe, readiness: .missingOne,
+                                    resolutions: [.init(name: "stock", amount: "1 cup", status: .missing)])
+        let review = ClassifiedRecipe(recipe: recipe, readiness: .swapNeedsReview,
+            resolutions: [.init(name: "stock", amount: "1 cup", status: .substituteNeedsReview(suggestion: "water"))])
+        let excluded = ClassifiedRecipe(recipe: recipe, readiness: .excluded, resolutions: near.resolutions)
+        let metrics = CookNowEngine.metrics(from: [ready, reserved, near, review, excluded])
+        XCTAssertEqual(metrics.readyNowTotal, 1)
+        XCTAssertEqual(metrics.almostReady, 2)
+        XCTAssertEqual(metrics.readyWithinTwo, 1)
+    }
+
     // MARK: - SideSuggestionEngine
 
     func testSideSuggestionsRespectRemainingWindow() {
