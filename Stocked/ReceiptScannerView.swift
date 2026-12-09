@@ -394,7 +394,7 @@ struct ReceiptScannerView: View {
                                 if capturedText.isEmpty {
                                     phase = .instructions
                                 } else {
-                                    parseReceiptWithAI(capturedText)
+                                    parseReceiptWithAI(capturedText, preservingReviewedRows: true)
                                 }
                             } label: {
                                 Text("Retry")
@@ -1274,7 +1274,8 @@ extension ReceiptScannerView {
         runOCROnImage(image, scanID: scanID)
     }
 
-    private func parseReceiptWithAI(_ receiptText: String, allowCloud: Bool = true) {
+    private func parseReceiptWithAI(_ receiptText: String, allowCloud: Bool = true,
+                                    preservingReviewedRows: Bool = false) {
         isProcessing = true; errorMsg = ""
         receiptPhotoTask?.cancel()
         receiptParseTask?.cancel()
@@ -1304,7 +1305,7 @@ extension ReceiptScannerView {
                 if rows.count == local.lines.count {
                     let items = normalizeReceiptRows(rows)
                     if !items.isEmpty {
-                        setParsed(items)
+                        setParsed(items, preservingReviewedRows: preservingReviewedRows)
                         return
                     }
                 }
@@ -1320,18 +1321,25 @@ extension ReceiptScannerView {
                 )
                 guard !Task.isCancelled, receiptScanID == scanID else { return }
                 if let result, let items = decodeItems(from: result, groundIn: filtered), !items.isEmpty {
-                    setParsed(items)
+                    setParsed(items, preservingReviewedRows: preservingReviewedRows)
                     return
                 }
                 errorMsg = "Cloud reading wasn't available. Showing a basic scan instead."
             }
-            setParsed(fallbackParse(receiptText))
+            setParsed(fallbackParse(receiptText), preservingReviewedRows: preservingReviewedRows)
         }
     }
 
     /// Every parse path (photo, OCR text, offline fallback) lands here, so a second
     /// page of a long receipt is appended to the reviewed list instead of replacing it.
-    private func setParsed(_ items: [ReceiptLineItem]) {
+    private func setParsed(_ items: [ReceiptLineItem], preservingReviewedRows: Bool = false) {
+        if preservingReviewedRows {
+            lineItems = ReceiptReviewRetry.merging(reviewed: lineItems, recovered: items) { line in
+                let raw = FoodNameMatcher.normalized(line.rawText)
+                return raw.isEmpty ? FoodNameMatcher.normalized(line.resolved) : raw
+            }
+            return
+        }
         guard isAddingAnotherPage else { lineItems = items; return }
         var combined = lineItems
         for it in items where !combined.contains(where: { $0.resolved.lowercased() == it.resolved.lowercased() }) {
