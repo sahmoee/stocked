@@ -210,7 +210,7 @@ struct StockedShell<Content: View>: View {
     private func headerAction(_ icon: String, label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: icon)
-                .font(.stockedSystem(size: 20, weight: .regular))
+                .font(.system(size: 20, weight: .regular))
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }

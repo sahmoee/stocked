@@ -139,7 +139,7 @@ struct StockedTabBar: View {
             }
         } label: {
             VStack(spacing: layoutMetrics.tabBarItemSpacing) {
-                // One adaptive icon slot keeps every symbol on the same baseline.
+                // One optical size matches the drawn Cook icon. Dynamic Type still scales labels.
                 Group {
                     if tab == .cook {
                         ChefHatShape()
@@ -151,11 +151,11 @@ struct StockedTabBar: View {
                         // Home uses the filled house when active, outline when not; variants
                         // fill every selected symbol.
                         Image(systemName: isActive ? tab.iconFilled : tab.icon)
-                            .font(.stockedSystem(size: layoutMetrics.tabBarIconSize,
+                            .font(.system(size: layoutMetrics.tabBarIconSize,
                                           weight: isActive ? .semibold : .regular))
                     } else {
                         Image(systemName: tab.icon)
-                            .font(.stockedSystem(size: layoutMetrics.tabBarIconSize,
+                            .font(.system(size: layoutMetrics.tabBarIconSize,
                                           weight: isActive ? .semibold : .regular))
                     }
                 }

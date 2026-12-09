@@ -28,7 +28,7 @@ struct ProfileAvatarView: View {
                 clip: .circle
             ) {
                 Text(session.guestStore.cookingProfile.avatarEmoji)
-                    .font(.stockedSystem(size: size * 0.62))
+                    .font(.system(size: size * 0.62))
                     .frame(width: size, height: size)
             }
         }
