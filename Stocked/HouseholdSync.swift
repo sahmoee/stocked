@@ -1327,14 +1327,16 @@ final class HouseholdSync {
             return nil
         }
         guard !Task.isCancelled else { lastPostFailure = .cancelled; return nil }
-        guard let url = URL(string: BuildConfig.receiptWorkerURL + path) else {
+        let v2 = BuildConfig.stockedHouseholdMobileV2
+        guard let route = HouseholdHTTPRoute.resolve(path, useMobileV2: v2),
+              let url = URL(string: BuildConfig.receiptWorkerURL + route) else {
             lastPostFailure = .notConfigured("Household sync")
             return nil
         }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        BuildConfig.authorizeWorkerRequest(&request)
+        if !v2 { BuildConfig.authorizeWorkerRequest(&request) }
         guard authorizeHouseholdRequest(&request) else { return nil }
         request.timeoutInterval = 12
         let boxedBody = HouseholdJSONBox(value: body)
@@ -2192,5 +2194,22 @@ extension HouseholdSync {
             out[name] = max(0, (now - ts) / 1000)
         }
         return out
+    }
+}
+
+// Only ordinary household actions are eligible for the device-authenticated mobile route.
+// Delivery administration, realtime upgrades and non-household routes are separate.
+nonisolated enum HouseholdHTTPRoute {
+    private static let actions: Set<String> = [
+        "create", "join", "pull", "push", "leave", "invite", "regenerate",
+        "presence", "setname", "setrole"
+    ]
+
+    static func resolve(_ path: String, useMobileV2: Bool) -> String? {
+        let prefix = "/household/"
+        guard path.hasPrefix(prefix) else { return nil }
+        let action = String(path.dropFirst(prefix.count))
+        guard actions.contains(action) else { return nil }
+        return useMobileV2 ? "/_unified/mobile/stocked/household/v2/" + action : path
     }
 }

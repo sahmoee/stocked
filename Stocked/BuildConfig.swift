@@ -79,6 +79,11 @@ nonisolated enum BuildConfig {
     /// a genuine Stocked install. Do not gate anything sensitive (user data, paid quota,
     /// admin routes) on it alone; real client attestation needs App Attest / DeviceCheck
     /// verified server-side by the Worker.
+    /// Keep disabled in shipped builds until the exact Worker route has passed release QA.
+    static var stockedHouseholdMobileV2: Bool {
+        bundleString("StockedHouseholdMobileV2") == "1"
+    }
+
     static var stockedWorkerKey: String {
         bundleString("StockedWorkerKey") ?? ""
     }

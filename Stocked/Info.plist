@@ -283,6 +283,8 @@
 	<string>$(SPOONACULAR_API_KEY)</string>
 	<key>StockedEnv</key>
 	<string>$(STOCKED_ENV)</string>
+	<key>StockedHouseholdMobileV2</key>
+	<string>$(STOCKED_HOUSEHOLD_MOBILE_V2)</string>
 	<key>StockedWorkerKey</key>
 	<string>$(STOCKED_WORKER_KEY)</string>
 	<key>SuggesticAPIToken</key>
