@@ -22,8 +22,6 @@ struct SettingsPageView: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.stockedMotion) private var motion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @AppStorage(StockedAIPrivacy.kitchenKey) private var kitchenCloudAI = false
-    @AppStorage(StockedAIPrivacy.receiptTextKey) private var receiptCloudAI = false
 
     // ── Accordion state — one section open at a time ────────────────
     private enum SettingsSection: String, CaseIterable {
@@ -83,13 +81,14 @@ struct SettingsPageView: View {
                         activeSheet = .household
                     }
                     accordion(.aiPrivacy, icon: "lock.shield", tint: session.themeContrastAccent,
-                              title: "AI & Privacy", subtitle: kitchenCloudAI || receiptCloudAI ? "Cloud processing enabled for selected features" : "Cloud processing is off") {
-                        Toggle("Cloud AI for kitchen tools", isOn: $kitchenCloudAI).tint(session.accentColor)
-                        Text("When you use AI recipe or inventory tools, their text and relevant kitchen details may go to the Stocked service and its AI provider. Leave off to use available on-device tools.")
+                              title: "AI & Privacy", subtitle: "On-device tools only") {
+                        let deviceAI = StockedAIPrivacy.deviceAvailability(modelAvailable: AppleOnDeviceAI.isAvailable)
+                        Text(deviceAI == .onDevice
+                             ? "Apple Intelligence is ready for supported inventory and receipt tools."
+                             : AppleOnDeviceAI.unavailableReason ?? "Apple Intelligence is unavailable on this device.")
                             .scaledFont(12).foregroundStyle(session.themeSecondaryText)
                             .fixedSize(horizontal: false, vertical: true)
-                        Toggle("Cloud AI for receipt text", isOn: $receiptCloudAI).tint(session.accentColor)
-                        Text("If on-device receipt reading cannot help, Stocked may send selected receipt item text to its AI provider. Receipt images stay on this device.")
+                        Text("Cloud AI and new recipe generation aren't available in this build. You can still scan receipts, edit inventory, and import recipes without cloud AI.")
                             .scaledFont(12).foregroundStyle(session.themeSecondaryText)
                             .fixedSize(horizontal: false, vertical: true)
                     }

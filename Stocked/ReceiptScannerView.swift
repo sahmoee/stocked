@@ -132,7 +132,6 @@ struct ReceiptScannerView: View {
         if let stockedDismiss { stockedDismiss() } else { dismiss() }
     }
 
-    @AppStorage(StockedAIPrivacy.receiptTextKey) private var receiptCloudAI = false
     @State private var receiptParseTask: Task<Void, Never>?
     @State private var receiptPhotoTask: Task<Void, Never>?
     @State private var receiptScanID = UUID()
@@ -348,14 +347,10 @@ struct ReceiptScannerView: View {
             .padding(.horizontal, 20)
 
 
-            VStack(alignment: .leading, spacing: 4) {
-                Toggle("Cloud AI for receipt text", isOn: $receiptCloudAI)
-                    .tint(session.accentColor)
-                Text("Optional fallback if on-device reading can't help. Stocked sends only selected item text, never the photo.")
-                    .scaledFont(12).foregroundStyle(session.themeSecondaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(.horizontal, 20)
+            Text("Receipt photos and text are read on this device.")
+                .scaledFont(12).foregroundStyle(session.themeSecondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 20)
 
             VStack(spacing: 12) {
                 if scannerAvailable {

@@ -21,7 +21,7 @@ nonisolated enum StockedServiceError: Error, Sendable, Equatable, LocalizedError
         switch self {
         case .notConfigured(let service): return "\(service) is not configured."
         case .offline: return "You're offline."
-        case .cloudAIDisabled: return "Cloud AI is off. You can change this in Settings → AI & Privacy."
+        case .cloudAIDisabled: return "Cloud AI requires your own supported connection. It is unavailable in this build."
         case .workerSessionUnavailable: return "Couldn't start a secure Cloud AI session. Try again later."
         case .invalidRequest(let detail): return detail
         case .transport(let detail): return detail

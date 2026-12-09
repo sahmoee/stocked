@@ -791,9 +791,6 @@ final class InventoryIntentParser {
     var isParsing = false
     var lastError: String?
 
-    /// Whether the Worker endpoint is configured (shared with the recipe features).
-    nonisolated static var isAvailable: Bool { StockedWorkerClient.isConfigured }
-
     /// Tries Apple Intelligence before sending the utterance to the Worker.
     @MainActor
     func parse(_ utterance: String, store: GuestDataStore) async -> [ProposedChange]? {
@@ -825,7 +822,7 @@ final class InventoryIntentParser {
         if Task.isCancelled { return nil }
         guard StockedAIPrivacy.allows(.kitchen) else {
             if !localChanges.isEmpty { return localChanges }
-            lastError = "Couldn't match this request on-device. Try one item at a time or enable kitchen Cloud AI in Settings."
+            lastError = "Couldn't match this request on this device. Try one item at a time."
             return nil
         }
         guard StockedWorkerClient.isConfigured, ConnectivityMonitor.isOnlineFlag else {

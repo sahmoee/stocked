@@ -655,7 +655,7 @@ struct RecipeVaultView: View {
                         .coachmarkAnchor("recipes.categories")
                     hubActionCard(icon: "sparkles", tint: Color.stockedGold,
                                   label: "Create with AI",
-                                  subtitle: "Describe a dish") {
+                                  subtitle: RecipeGeneratorAI.isAvailable ? "Describe a dish" : "Unavailable in this build") {
                             createRoute = .ai
                         }
                         .accessibilityIdentifier("recipes.hub.createAI")

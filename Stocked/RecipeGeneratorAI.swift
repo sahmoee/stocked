@@ -5,9 +5,8 @@
 // returns the same recipe JSON shape the recipe importer uses, which this parses into a
 // GeneratedRecipe ready to save and cook.
 //
-// Server dependency: this needs the Worker's `recipeIdea` branch, which must be deployed
-// (wrangler deploy) for this to return anything. Until then, isAvailable is still true if the
-// Worker URL is configured, but calls will fail gracefully (nil).
+// Recipe generation currently needs independently enrolled cloud access; the
+// on-device inventory and receipt models do not implement recipe generation.
 //
 // Reuses StockedWorkerClient (the shared, auth'd, offline-aware gateway). Parsing mirrors the
 // importer's lenient approach so a stray code fence or trailing comma doesn't break a good recipe.
@@ -17,9 +16,9 @@ import os
 
 nonisolated enum RecipeGeneratorAI {
 
-    /// Whether the Worker endpoint is configured. (Does not guarantee the recipeIdea branch is
-    /// deployed; a missing branch simply yields nil at call time.)
-    nonisolated static var isAvailable: Bool { StockedWorkerClient.isConfigured }
+    nonisolated static var isAvailable: Bool {
+        StockedAIPrivacy.allows(.kitchen) && StockedWorkerClient.isConfigured
+    }
 
     /// Constraints the user can attach to a request. All optional.
     nonisolated struct Options: Sendable {

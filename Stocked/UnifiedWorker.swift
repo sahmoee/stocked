@@ -92,14 +92,24 @@ nonisolated enum StockedUnifiedWorker {
 }
 
 // Per-install preferences, independent of household sync and Apple Intelligence.
-// Existing and new installations without a choice stay local.
+// A saved consent toggle is not a provider subscription or billing grant.
 nonisolated enum StockedAIPrivacy {
     static let kitchenKey = "stocked.cloudAI.kitchen.enabled"
     static let receiptTextKey = "stocked.cloudAI.receiptText.enabled"
 
     enum Scope: Sendable { case kitchen, receiptText, disabled }
+    enum Availability: Equatable, Sendable { case onDevice, unavailable }
+
+    /// No independent user-owned cloud enrollment exists in this build.
+    /// Never use the developer's Worker credentials or imply a provider connection.
+    static var hasUserOwnedCloudConnection: Bool { false }
+
+    static func deviceAvailability(modelAvailable: Bool) -> Availability {
+        modelAvailable ? .onDevice : .unavailable
+    }
 
     static func allows(_ scope: Scope, defaults: UserDefaults = .standard) -> Bool {
+        guard hasUserOwnedCloudConnection else { return false }
         switch scope {
         case .kitchen: return defaults.bool(forKey: kitchenKey)
         case .receiptText: return defaults.bool(forKey: receiptTextKey)

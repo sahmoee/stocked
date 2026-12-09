@@ -14,7 +14,6 @@ struct AIInventoryAssistantView: View {
     @Environment(\.stockedDismiss) var stockedDismiss
     private func close() { if let stockedDismiss { stockedDismiss() } else { dismiss() } }
 
-    @AppStorage(StockedAIPrivacy.kitchenKey) private var kitchenCloudAI = false
     @State private var request: String = ""
     @State private var parser = InventoryIntentParser()
     // Identity-driven sheet payload — .sheet(item:) can't race the way a separate Bool +
@@ -57,10 +56,8 @@ struct AIInventoryAssistantView: View {
                         }
                         examplesBlock
                         askButton
-                        if !kitchenCloudAI {
-                            Text("Kitchen Cloud AI is off. Standard changes and scans stay on this device.")
-                                .scaledFont(12).foregroundStyle(session.themeTextColor.opacity(0.7))
-                        }
+                        Text("Inventory changes and scans stay on this device.")
+                            .scaledFont(12).foregroundStyle(session.themeTextColor.opacity(0.7))
                     }
                     .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 40)
                 }
@@ -103,9 +100,9 @@ struct AIInventoryAssistantView: View {
                         Text(scanner.isScanning ? "Scanning your inventory…" : "AI Inventory Scan")
                             .scaledFont(15, weight: .semibold)
                             .foregroundStyle(session.themeTextColor)
-                        Text(AppleOnDeviceAI.isAvailable || kitchenCloudAI
+                        Text(AppleOnDeviceAI.isAvailable
                              ? "Suggests clearer item names, better storage, and missing nutrition or expiry estimates. You choose what to apply."
-                             : "Checks storage and estimates missing dates on this device. Name and nutrition suggestions need Apple Intelligence or optional Kitchen Cloud AI.")
+                             : "Checks storage and estimates missing dates on this device. Name and nutrition suggestions need Apple Intelligence.")
                             .scaledFont(12)
                             .foregroundStyle(session.themeTextColor.opacity(0.7))
                             .fixedSize(horizontal: false, vertical: true)

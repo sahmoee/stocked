@@ -27,6 +27,7 @@ actor StockedSession {
     /// A valid session token, fetching/refreshing as needed. Returns nil (never throws)
     /// so callers can treat the session header as best-effort.
     func currentToken() async -> String? {
+        guard StockedAIPrivacy.hasUserOwnedCloudConnection else { return nil }
         if let t = token, Date() < expiresAt.addingTimeInterval(-earlyRefresh) { return t }
         if let existing = inFlight { return await existing.value }
         let task = Task<String?, Never> { await self.fetchToken() }
