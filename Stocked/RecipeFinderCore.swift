@@ -115,16 +115,20 @@ nonisolated enum FinderQuantityPool {
     }
 
     static func coverage(stock: [Stock], needs: [Need]) -> (required: Int, have: Int, uncertain: Int) {
+        summary(lineCoverage(stock: stock, needs: needs))
+    }
+
+    static func summary(_ lines: [Line]) -> (required: Int, have: Int, uncertain: Int) {
         var have = 0
         var uncertain = 0
-        for line in lineCoverage(stock: stock, needs: needs) {
+        for line in lines {
             switch line {
             case .covered: have += 1
             case .verifyQuantity: have += 1; uncertain += 1
             case .missingUnmeasured, .shortfall: break
             }
         }
-        return (needs.count, have, uncertain)
+        return (lines.count, have, uncertain)
     }
 }
 

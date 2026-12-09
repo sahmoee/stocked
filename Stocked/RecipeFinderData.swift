@@ -155,6 +155,11 @@ nonisolated enum FinderData {
   static func coverage(_ ingredients: [RecipeIngredient], inventory: [LocalInventoryItem]) -> (
     required: Int, have: Int, uncertain: Int
   ) {
+    FinderQuantityPool.summary(quantityLines(ingredients, inventory: inventory).map { $0.line })
+  }
+
+  static func quantityLines(_ ingredients: [RecipeIngredient], inventory: [LocalInventoryItem])
+    -> [(ingredient: RecipeIngredient, line: FinderQuantityPool.Line)] {
     let now = Date()
     let items = KitchenAvailability.availableItems(in: inventory).filter {
       $0.quantity > 0 && ($0.expirationDate == nil || $0.expirationDate! >= now)
@@ -164,7 +169,8 @@ nonisolated enum FinderData {
       return .init(family: owned.family, amount: owned.base)
     }
     var needs: [FinderQuantityPool.Need] = []
-    for ingredient in ingredients where !ingredient.isOptional {
+    let required = ingredients.filter { !$0.isOptional }
+    for ingredient in required {
       let indices = items.indices.filter {
         KitchenAvailability.nameMatches(ingredient.name, items[$0].name)
       }
@@ -187,7 +193,9 @@ nonisolated enum FinderData {
       }
       needs.append(.init(family: family, amount: needed, matchingStock: indices))
     }
-    return FinderQuantityPool.coverage(stock: stock, needs: needs)
+    return zip(required, FinderQuantityPool.lineCoverage(stock: stock, needs: needs)).map {
+      (ingredient: $0.0, line: $0.1)
+    }
   }
 }
 

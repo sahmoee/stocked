@@ -269,7 +269,7 @@ private struct ReadyToCookThumb: View {
 private struct ReadyToCoookRecipeRow: View {
     @Environment(AppSession.self) var session
     let recipe: ReadyRecipe
-    @State private var groceryReview: [String] = []
+    @State private var groceryReview: [ReadyGroceryItem] = []
     @State private var showGroceryReview = false
     @State private var groceryMessage: String?
 
@@ -297,11 +297,11 @@ private struct ReadyToCoookRecipeRow: View {
             .contentShape(Rectangle())
         }
           .buttonStyle(.plain)
-          if !recipe.missing.isEmpty && HouseholdSync.shared.can(.groceryAdd) {
+          if canReviewGrocery && HouseholdSync.shared.can(.groceryAdd) {
               Button("Review Grocery Items", systemImage: "cart.badge.plus") {
-                  groceryReview = currentGroceryNames()
+                  groceryReview = currentGroceryDraft()
                   if groceryReview.isEmpty {
-                      groceryMessage = "No missing ingredients to add right now."
+                      groceryMessage = "No confirmed shortages to add right now."
                   } else {
                       showGroceryReview = true
                   }
@@ -317,39 +317,40 @@ private struct ReadyToCoookRecipeRow: View {
             Button("Cancel", role: .cancel) {}
             Button("Add to Grocery") { addReviewedGrocery() }
         } message: {
-            Text(groceryReview.joined(separator: ", "))
+            Text(groceryReview.map(\.display).joined(separator: "\n"))
         }
     }
 
-    private func currentGroceryNames() -> [String] {
+    private var canReviewGrocery: Bool {
+        !recipe.missing.isEmpty || recipe.classified.recipe.ingredients.contains {
+            !$0.isOptional && $0.quantity.map { $0.isFinite && $0 > 0 } == true
+        }
+    }
+
+    private func currentGroceryDraft() -> [ReadyGroceryItem] {
         let store = session.guestStore
         let current = CookNowCompute.classify(recipe: recipe.classified.recipe, store: store, session: nil)
         guard current.readiness != .excluded else { return [] }
-        var result: [String] = []
-        for raw in current.missingNames {
-            let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !name.isEmpty,
-                  !GroceryDedup.isDuplicate(name, in: store.groceryItems.map(\.name)),
-                  !GroceryDedup.isDuplicate(name, in: result) else { continue }
-            result.append(name)
-        }
-        return result
+        let lines = FinderData.quantityLines(current.recipe.ingredients, inventory: store.inventoryItems)
+        return ReadyGroceryItem.draft(lines: lines, resolutions: current.resolutions,
+                                     listed: store.groceryItems.map(\.name))
     }
 
     private func addReviewedGrocery() {
-        guard HouseholdSync.shared.authorize(.groceryAdd) else { return }
-        guard groceryReview == currentGroceryNames() else {
+        guard HouseholdSync.shared.myCanEdit, HouseholdSync.shared.authorize(.groceryAdd) else { return }
+        guard !groceryReview.isEmpty, groceryReview == currentGroceryDraft() else {
             groceryMessage = "Your kitchen or list changed. Review what’s missing again."
             return
         }
         let store = session.guestStore
-        let before = store.groceryItems.count
-        for name in groceryReview {
-            store.addToGroceryIfMissing(name, recommended: true, recipeSource: recipe.title)
+        let additions = groceryReview.map {
+            LocalGroceryItem(quantity: $0.count, name: $0.name, isRecommended: true,
+                             recipeSource: recipe.title, sizeText: $0.size)
         }
-        let count = store.groceryItems.count - before
+        store.groceryItems.append(contentsOf: additions)
+        let count = additions.count
         groceryMessage = count == 1 ? "Added 1 item to Grocery." : "Added \(count) items to Grocery."
-        if count > 0 { HapticManager.success() }
+        HapticManager.success()
     }
 
     private var iconView: some View {
@@ -451,5 +452,50 @@ private struct ReadyToCoookRecipeRow: View {
             RoundedRectangle(cornerRadius: StockedUI.cornerRadiusMd)
                 .stroke(Color.stockedGold.opacity(0.3), lineWidth: 1)
         }
+    }
+}
+
+
+// A conservative draft: never update an existing list entry or guess amounts
+// for a possible swap, mixed unit, or multiple ambiguous recipe lines.
+nonisolated struct ReadyGroceryItem: Equatable, Sendable {
+    var name: String
+    var count: Int = 1
+    var size: String = ""
+    var display: String {
+        if !size.isEmpty { return "\(size) \(name)" }
+        return count == 1 ? name : "\(count) × \(name)"
+    }
+
+    static func draft(lines: [(ingredient: RecipeIngredient, line: FinderQuantityPool.Line)],
+                      resolutions: [IngredientResolution], listed: [String]) -> [ReadyGroceryItem] {
+        var out: [ReadyGroceryItem] = []
+        for (ingredient, line) in lines {
+            let name = ingredient.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty,
+                  !GroceryDedup.isDuplicate(name, in: listed),
+                  !GroceryDedup.isDuplicate(name, in: out.map(\.name)),
+                  lines.filter({ GroceryDedup.isDuplicate(name, in: [$0.ingredient.name]) }).count == 1 else { continue }
+            let matches = resolutions.filter { GroceryDedup.isDuplicate(name, in: [$0.name]) }
+            guard matches.count == 1, let status = matches.first?.status else { continue }
+            switch (status, line) {
+            case (.inStock, .shortfall(let family, let amount)),
+                 (.missing, .shortfall(let family, let amount)):
+                guard amount.isFinite && amount > 0 else { continue }
+                switch family {
+                case "count" where amount <= 10_000:
+                    out.append(.init(name: name, count: Int(amount.rounded(.up))))
+                case "weight" where amount <= 1_000_000, "volume" where amount <= 1_000_000:
+                    let unit = family == "weight" ? "g" : "mL"
+                    let rounded = (amount * 100).rounded(.up) / 100
+                    out.append(.init(name: name, size: "\(rounded.clean) \(unit)"))
+                default: break
+                }
+            case (.missing, .missingUnmeasured):
+                out.append(.init(name: name))
+            default: break
+            }
+        }
+        return out
     }
 }
