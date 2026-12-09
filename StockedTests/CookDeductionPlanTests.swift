@@ -27,6 +27,21 @@ final class CookDeductionPlanTests: XCTestCase {
         XCTAssertEqual(oil.level, 0.1)
     }
 
+    func testLocalSnapshotRejectsConcurrentEditsOrDuplicateIdentity() {
+        let rice = LocalInventoryItem(name: "Rice", level: 0.8)
+        let salt = LocalInventoryItem(name: "Salt", level: 0.5)
+        let preview = CookDeductionPlan.preview(selected: [("rice", 1), ("salt", 1)],
+                                                inventory: [rice, salt], matches: match)
+        XCTAssertEqual(CookDeductionPlan.applying(preview, to: [rice, salt])?.first?.level ?? -1,
+                       0.55, accuracy: 0.000001)
+        var newerRice = rice
+        newerRice.level = 0.7
+        XCTAssertNil(CookDeductionPlan.applying(preview, to: [newerRice, salt]))
+        XCTAssertNil(CookDeductionPlan.applying(preview, to: [salt]))
+        XCTAssertNil(CookDeductionPlan.applying(preview, to: [rice, salt, rice]))
+        XCTAssertNil(CookDeductionPlan.applying(preview, to: [salt, newerRice]))
+    }
+
     private func match(_ ingredient: String, _ item: String) -> Bool {
         ingredient.caseInsensitiveCompare(item) == .orderedSame
     }

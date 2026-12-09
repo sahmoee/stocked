@@ -20,7 +20,8 @@ nonisolated enum CookDeductionPlan {
         var seen = Set<UUID>()
         for change in preview.changes {
             guard seen.insert(change.item.id).inserted,
-                  change.newLevel.isFinite, (0...change.item.level).contains(change.newLevel),
+                  change.item.level.isFinite, change.item.level > 0, change.item.level <= 1,
+                  change.newLevel.isFinite, change.newLevel >= 0, change.newLevel < change.item.level,
                   let index = inventory.firstIndex(where: { $0.id == change.item.id }),
                   inventory[index] == change.item,
                   !inventory[(index + 1)...].contains(where: { $0.id == change.item.id })
