@@ -181,6 +181,19 @@ import Foundation
         let request = KitchenWatch.Request(recipe: id, section: "recipes", query: "Soup", offset: 30, handoff: "recipes", nonce: nonce)
         let decoded = try KitchenWatch.Packet.decode(KitchenWatch.Packet(request: request).encoded()).request
         check(decoded?.nonce == nonce && decoded?.handoff == "recipes" && decoded?.offset == 30, "One replaceable request carries handshake, query and handoff without a mutation UUID")
-        print("Stocked Watch: \(checks) native protocol, durability, paging and input checks passed")
+        let pausedTimer = KitchenWatchTimerState(title: "Soup", duration: 600, paused: 120)
+        let resumedTimer = pausedTimer.resumed(at: now)
+        check(resumedTimer?.duration == 600 && resumedTimer?.deadline == now.addingTimeInterval(120),
+              "Resume preserves full reset duration while running the remainder")
+        check(resumedTimer?.id != pausedTimer.id && resumedTimer?.resumed(at: now) == nil,
+              "Resume starts a fresh alert identity and cannot replay on a running timer")
+        let roundTripTimer = try JSONDecoder().decode(KitchenWatchTimerState.self, from: JSONEncoder().encode(pausedTimer))
+        check(roundTripTimer.resumed(at: now)?.duration == 600, "Paused timer retains its reset duration after reopening")
+        check(KitchenWatchTimerState(duration: 5, paused: 0.5).resumed(at: now)?.deadline == now.addingTimeInterval(0.5),
+              "Paused subsecond remainder resumes")
+        check(KitchenWatchTimerState(duration: 5, paused: 0).resumed(at: now) == nil &&
+              KitchenWatchTimerState(duration: 5, paused: .nan).resumed(at: now) == nil,
+              "Empty or invalid duration cannot queue an alert")
+        print("Stocked Watch: \(checks) native protocol, durability, paging, timer and input checks passed")
     }
 }

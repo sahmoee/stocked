@@ -149,7 +149,7 @@ import WatchConnectivity
 
 @MainActor @Observable final class StockedWatchTimer {
     nonisolated deinit {}
-    struct State: Codable { var id = UUID(); var title = "Kitchen timer"; var duration: Double = 300; var deadline: Date?; var paused: Double = 300 }
+    typealias State = KitchenWatchTimerState
     private(set) var state = State()
     var notice: String?
     private var request: Task<Void, Never>?
@@ -167,7 +167,7 @@ import WatchConnectivity
         replace(next)
     }
     func pause() { var next = state; next.paused = remaining; next.deadline = nil; replace(next) }
-    func resume() { guard state.paused > 0 else { return }; start(seconds: state.paused, title: state.title) }
+    func resume() { if let next = state.resumed(at: Date()) { replace(next) } }
     func reset() { var next = state; next.deadline = nil; next.paused = next.duration; replace(next) }
     private func replace(_ next: State) {
         do { try KitchenWatchDisk.save(next, name: "watch-timer") }

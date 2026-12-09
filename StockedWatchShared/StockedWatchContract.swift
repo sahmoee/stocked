@@ -266,3 +266,20 @@ nonisolated enum KitchenWatchDisk {
         try data.write(to: url(name, directory: directory), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 }
+
+/// Persisted Watch timer fields remain compatible with version 1 data.
+nonisolated struct KitchenWatchTimerState: Codable, Equatable, Sendable {
+    var id = UUID()
+    var title = "Kitchen timer"
+    var duration: Double = 300
+    var deadline: Date?
+    var paused: Double = 300
+
+    func resumed(at now: Date) -> Self? {
+        guard deadline == nil, paused > 0, paused <= 86400 else { return nil }
+        // Keep the original duration for Reset. A new notification ID isolates a queued
+        // callback from the instance that was paused.
+        return Self(title: KitchenWatch.text(title, limit: 100), duration: duration,
+                    deadline: now.addingTimeInterval(paused), paused: paused)
+    }
+}
