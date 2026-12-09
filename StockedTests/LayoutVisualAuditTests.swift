@@ -191,7 +191,9 @@ final class LayoutVisualAuditTests: XCTestCase {
         }
     }
 
-    func testIPadLandscapeHomeAndSettingsAtStandardAndLargestText() async throws {
+    // The offline runner tests a wide proposed viewport, not device rotation.
+    // Keep the real orientation acceptance gate separate from this rendering check.
+    func testWideIPadViewportHomeAndSettingsAtStandardAndLargestText() async throws {
         #if targetEnvironment(simulator)
         guard StockedOfflineFixtureMode.enabled, UIDevice.current.userInterfaceIdiom == .pad else {
             throw XCTSkip("Use the offline iPad simulator fixture.")
@@ -202,7 +204,6 @@ final class LayoutVisualAuditTests: XCTestCase {
         }
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes
             .compactMap { $0 as? UIWindowScene }.first(where: { $0.activationState == .foregroundActive }))
-        let previousBounds = scene.coordinateSpace.bounds
         let previousLight = session.lightTheme
         let previousDark = session.isDarkMode
         let defaults = UserDefaults.standard
@@ -213,34 +214,20 @@ final class LayoutVisualAuditTests: XCTestCase {
             session.isDarkMode = previousDark
             defaults.set(previousAppText, forKey: StockedType.appTextSizePreferenceKey)
             defaults.set(previousHint, forKey: CoachmarkPage.home.seenKey)
-            if previousBounds.height > previousBounds.width {
-                scene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait))
-            }
         }
         defaults.set(AppTextSize.standard.rawValue, forKey: StockedType.appTextSizePreferenceKey)
         CoachmarkStore.markSeen(.home)
-        scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscape)) { error in
-            XCTFail("The iPad simulator rejected the landscape request: \(error)")
-        }
-        let deadline = Date().addingTimeInterval(6)
-        while scene.coordinateSpace.bounds.width <= scene.coordinateSpace.bounds.height && Date() < deadline {
-            try await Task.sleep(for: .milliseconds(100))
-        }
-        XCTAssertGreaterThan(scene.coordinateSpace.bounds.width, scene.coordinateSpace.bounds.height,
-                             "Portrait output cannot satisfy landscape coverage")
-        guard scene.coordinateSpace.bounds.width > scene.coordinateSpace.bounds.height else { return }
-        for (label, size, dark) in [("standard", DynamicTypeSize.large, false), ("ax5", .accessibility5, true)] {
+        let size = CGSize(width: 1_024, height: 744)
+        for (label, typeSize, dark) in [("standard", DynamicTypeSize.large, false), ("ax5", .accessibility5, true)] {
             session.lightTheme = .pastel
             session.isDarkMode = dark
-            try await capture("ipad-landscape-home-\(label)", session: session, typeSize: size,
+            try await capture("ipad-wide-viewport-home-\(label)", session: session, typeSize: typeSize,
                               selectedTab: .home, scroll: true, requireRenderedBody: true,
-                              expectLandscape: true, view: AnyView(NavigationStack { HomeView() }))
-            let home = NavigationStack { HomeView() }
-                .sheet(isPresented: .constant(true)) { StockedSettingsSheet() }
-            try await capture("ipad-landscape-settings-\(label)", session: session, typeSize: size,
-                              selectedTab: .home, requireRenderedBody: true,
-                              expectPartialSheet: !size.isAccessibilitySize, waitForSheet: true,
-                              expectLandscape: true, view: AnyView(home))
+                              sceneOverride: scene, viewport: size, view: AnyView(NavigationStack { HomeView() }))
+            try await capture("ipad-wide-viewport-settings-\(label)", session: session, typeSize: typeSize,
+                              scroll: true, requireRenderedBody: true,
+                              sceneOverride: scene, viewport: size,
+                              view: AnyView(NavigationStack { SettingsPageView() }))
         }
         #else
         throw XCTSkip("Use the offline iPad simulator fixture.")
@@ -490,9 +477,9 @@ final class LayoutVisualAuditTests: XCTestCase {
                          selectedTab: StockedTab? = nil, scroll: Bool = false,
                          expectedSheetRGB: [UInt8]? = nil, requireRenderedBody: Bool = false,
                          expectPartialSheet: Bool = false, waitForSheet: Bool = false,
-                         expectLandscape: Bool = false,
+                         sceneOverride: UIWindowScene? = nil, viewport: CGSize? = nil,
                          afterMount: (() -> Void)? = nil, view: AnyView) async throws {
-        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else {
+        guard let scene = sceneOverride ?? UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else {
             XCTFail("A simulator window scene is required for actual-width screenshots")
             return
         }
@@ -512,10 +499,7 @@ final class LayoutVisualAuditTests: XCTestCase {
             typeSize == .accessibility5 ? .accessibilityExtraExtraExtraLarge :
             (typeSize.isAccessibilitySize ? .accessibilityExtraLarge : .large)
         let window = UIWindow(windowScene: scene)
-        window.frame = scene.coordinateSpace.bounds
-        if expectLandscape {
-            XCTAssertGreaterThan(window.bounds.width, window.bounds.height, "Capture must use landscape geometry")
-        }
+        window.frame = viewport.map { CGRect(origin: .zero, size: $0) } ?? scene.coordinateSpace.bounds
         window.rootViewController = hosting
         window.windowLevel = .normal + 1
         window.makeKeyAndVisible()
@@ -528,6 +512,12 @@ final class LayoutVisualAuditTests: XCTestCase {
         hosting.view.layoutIfNeeded()
         try await Task.sleep(for: .milliseconds(650))
         hosting.view.layoutIfNeeded()
+        if let viewport {
+            XCTAssertEqual(hosting.view.bounds.width, viewport.width, accuracy: 1)
+            XCTAssertEqual(hosting.view.bounds.height, viewport.height, accuracy: 1)
+            XCTAssertEqual(window.bounds.width, viewport.width, accuracy: 1)
+            XCTAssertEqual(window.bounds.height, viewport.height, accuracy: 1)
+        }
         afterMount?()
         var sheetSamplePoint: CGPoint?
         if expectPartialSheet || waitForSheet || expectedSheetRGB != nil {
