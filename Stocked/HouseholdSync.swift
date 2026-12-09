@@ -1700,7 +1700,12 @@ final class HouseholdSync {
         let epoch = scopeEpoch
         let appliedCode = joinCode
         var recipesToMirror: [UserRecipe]?
-        if let members = members(from: hh) { refreshMyAccessRole(from: members); rememberMembers(members) }
+        let mergeRoster = members(from: hh)
+        if let mergeRoster { refreshMyAccessRole(from: mergeRoster); rememberMembers(mergeRoster) }
+        func writerName(_ id: String) -> String {
+            HouseholdConflictSummary.writerName(id: id, localID: memberId,
+                                                currentRoster: mergeRoster?.map { ($0.id, $0.name) } ?? [])
+        }
         if let raw = hh["activity"] as? [[String: Any]] {
             cachedActivity = raw.compactMap { parseActivity($0) }
             cachedActivityAt = Date()
@@ -1748,9 +1753,13 @@ final class HouseholdSync {
                     if lockedIDs.contains(r.id) && r.updatedAt != local.updatedAt {
                         recordGroceryConflict(mine: local, theirs: r)   // divert, keep local for now
                     } else if HouseholdMergePolicy.remoteWins(remoteUpdatedAt: r.updatedAt, remoteWriterID: r.lastWriterID, localUpdatedAt: local.updatedAt, localWriterID: local.lastWriterID) {
-                        // G7 — audit a silent LWW overwrite (self-guards when names match).
-                        SyncConflictLog.shared.record(entityType: "Grocery", entityName: local.name,
-                                                      replaced: local.name, winning: r.name, writer: r.lastWriterID)
+                        // Capture quantity, size and check-off, not just the item name.
+                        if local.updatedAt > 0 {
+                            SyncConflictLog.shared.record(entityType: "Grocery", entityName: local.name,
+                                replaced: HouseholdConflictSummary.grocery(local),
+                                winning: HouseholdConflictSummary.grocery(r),
+                                writer: writerName(r.lastWriterID))
+                        }
                         byID[r.id] = r   // newer wins
                     }
                 } else if !groTombstones.contains(r.id.uuidString) {
@@ -1801,7 +1810,7 @@ final class HouseholdSync {
                                 entityName: local.name,
                                 replaced: HouseholdSync.describe(local),
                                 winning: HouseholdSync.describe(merged),
-                                writer: r.addedBy ?? "")
+                                writer: writerName(r.lastWriterID))
                         }
                         byID[r.id] = merged
                     }
@@ -1974,6 +1983,10 @@ final class HouseholdSync {
     nonisolated static func describe(_ item: LocalInventoryItem) -> String {
         var parts = ["\(item.quantity)× \(item.name)"]
         parts.append(item.zone)
+        if item.level.isFinite {
+            let level = min(1, max(0, item.level))
+            parts.append("\(Int((level * 100).rounded()))% left")
+        }
         if let exp = item.expirationDate {
             parts.append("exp \(exp.formatted(date: .abbreviated, time: .omitted))")
         }
