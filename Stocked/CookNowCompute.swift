@@ -324,13 +324,15 @@ enum CookNowCompute {
         let sessionKey = sessionComponent(session)
         let dayStamp = UseUpScore.dayStamp(now: Date(), calendar: Calendar.current)
         return await Task.detached(priority: .utility) {
-            var parts = ["cook-now-output-v3", scope, dayStamp]
+            var parts = ["cook-now-output-v4", scope, dayStamp]
             parts += inventory.sorted { $0.id.uuidString < $1.id.uuidString }.map {
-            "i|\($0.id)|\($0.updatedAt)|\($0.name.lowercased())|\($0.quantity)|\($0.level)|\($0.quantityUsed ?? -1)|\($0.expirationDate?.timeIntervalSince1970 ?? -1)"
+            "i|\($0.id)|\($0.updatedAt)|\($0.name.lowercased())|\($0.quantity)|\($0.level)|\($0.quantityUsed ?? -1)|\($0.sizeAmount ?? -1)|\($0.sizeUnit ?? "")|\($0.expirationDate?.timeIntervalSince1970 ?? -1)"
             }
             parts += recipes.sorted { $0.id.uuidString < $1.id.uuidString }.map {
-            let ingredients = $0.ingredients.map { "\($0.name.lowercased()):\($0.isOptional)" }.joined(separator: ";")
-            return "r|\($0.id)|\($0.updatedAt)|\(ingredients)"
+            let ingredients = $0.ingredients.map {
+                "\($0.name.lowercased()):\($0.isOptional):\($0.quantity ?? -1):\($0.unit ?? ""):\($0.amount):\($0.prep ?? ""):\($0.notes ?? "")"
+            }.joined(separator: ";")
+            return "r|\($0.id)|\($0.updatedAt)|\($0.title)|\(ingredients)"
             }
             parts += generated.sorted { $0.id.uuidString < $1.id.uuidString }.map {
             "g|\($0.id)|\($0.updatedAt)|" + $0.ingredients.map { $0.name.lowercased() }.joined(separator: ";")
