@@ -11,6 +11,7 @@
 // syncNow(), fetchActivity(), fetchMembers(), logActivity(), myDisplayName.
 
 import Foundation
+import CryptoKit
 import Observation
 import Security
 import os
@@ -538,11 +539,42 @@ final class HouseholdSync {
 
     // MARK: - Public API (used by the household screens)
 
+    @ObservationIgnored private var creationInFlight = false
+    private static let pendingCreateAccount = "create.pending.v2"
+
+    private func pendingCreationIntent() -> HouseholdCreateIntent? {
+        let credential = householdCredential
+        guard !credential.isEmpty else { return nil }
+        let binding = HouseholdCreateIntent.deviceBinding(memberID: memberId, credential: credential)
+        let stored = HouseholdDeliveryKeychain.readResult(Self.pendingCreateAccount)
+        if stored.status == errSecSuccess {
+            guard let value = stored.value,
+                  let intent = try? JSONDecoder().decode(HouseholdCreateIntent.self, from: Data(value.utf8)),
+                  intent.isValid(for: binding) else { return nil }
+            return intent
+        }
+        guard stored.status == errSecItemNotFound else { return nil }
+        let intent = HouseholdCreateIntent.new(binding: binding)
+        guard let data = try? JSONEncoder().encode(intent),
+              let value = String(data: data, encoding: .utf8),
+              HouseholdDeliveryKeychain.write(value, account: Self.pendingCreateAccount) else { return nil }
+        return intent
+    }
+
     /// Create a new household on the Worker. Returns true on success; joinCode is then set.
     @discardableResult
     func createHousehold() async -> Bool {
         guard joinCode == nil else {
             fail("Leave your current household before creating another one. Your local kitchen stays on this device.")
+            return false
+        }
+        guard !creationInFlight else { return false }
+        creationInFlight = true
+        defer { creationInFlight = false }
+        lastError = nil
+        let intent = BuildConfig.stockedHouseholdMobileV2 ? pendingCreationIntent() : nil
+        if BuildConfig.stockedHouseholdMobileV2 && intent == nil {
+            fail("Couldn't securely recover this setup. Unlock your device and try again.")
             return false
         }
         scopeEpoch &+= 1
@@ -554,12 +586,16 @@ final class HouseholdSync {
         // real name with a placeholder.
         let current = myDisplayName.trimmingCharacters(in: .whitespaces)
         if current.isEmpty || current == "You" { myDisplayName = resolvedName() }
-        let body: [String: Any] = [
+        var body: [String: Any] = [
             "ownerName": myDisplayName, "memberId": memberId,
             "deliveryOwner": true,
             "syncProtocolVersion": 2,
             "capabilities": HouseholdPermission.allCases.map(\.rawValue),
         ]
+        if let intent {
+            body["createRequestId"] = intent.id.uuidString.lowercased()
+            body["createOwnerCapability"] = intent.capability
+        }
         let response = await post("/household/create", body)
         guard scopeEpoch == epoch else { return false }
         guard let resp = response else {
@@ -570,11 +606,19 @@ final class HouseholdSync {
             fail("The server didn't return a household code.")
             return false
         }
-        joinCode = code
-        state = .owner
-        if let capability = resp["ownerCapability"] as? String {
+        if let intent {
+            guard code.count == 16, Self.normalize(code) == code,
+                  let household = resp["household"] as? [String: Any],
+                  household["ownerId"] as? String == memberId,
+                  HouseholdDeliveryKeychain.write(intent.capability, account: "owner.\(code)") else {
+                fail("Couldn't securely finish household setup. Try again to resume it.")
+                return false
+            }
+        } else if let capability = resp["ownerCapability"] as? String {
             HouseholdDeliveryService.shared.rememberOwnerCapability(capability, code: code)
         }
+        joinCode = code
+        state = .owner
         applyAccessSnapshot(.owner)
         persistCurrentAccess()
         persist()
@@ -1020,6 +1064,7 @@ final class HouseholdSync {
     /// Leave the household (members) or tear it down (owner if last member).
     func leaveHousehold() {
         guard let code = joinCode else { resetLocal(); return }
+        HouseholdDeliveryKeychain.remove(Self.pendingCreateAccount)
         let name = myDisplayName
         let mid = memberId
         Task {
@@ -2211,5 +2256,35 @@ nonisolated enum HouseholdHTTPRoute {
         let action = String(path.dropFirst(prefix.count))
         guard actions.contains(action) else { return nil }
         return useMobileV2 ? "/_unified/mobile/stocked/household/v2/" + action : path
+    }
+}
+
+// Kept in this device's Keychain before the first request; no raw membership key is
+// serialized here. Retain until an explicit leave so a response lost before local
+// membership persistence can be recovered without allocating a second household.
+nonisolated struct HouseholdCreateIntent: Codable {
+    let id: UUID
+    let binding: String
+    let capability: String
+
+    static func deviceBinding(memberID: String, credential: String) -> String {
+        SHA256.hash(data: Data((memberID + "|" + credential).utf8))
+            .map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func new(binding: String) -> Self {
+        var random = SystemRandomNumberGenerator()
+        let bytes = Data((0..<32).map { _ in UInt8.random(in: .min ... .max, using: &random) })
+        let secret = bytes.base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+        return Self(id: UUID(), binding: binding, capability: secret)
+    }
+
+    func isValid(for expected: String) -> Bool {
+        let alphabet = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")
+        return binding == expected && capability.count == 43
+            && capability.unicodeScalars.allSatisfy { alphabet.contains($0) }
     }
 }
