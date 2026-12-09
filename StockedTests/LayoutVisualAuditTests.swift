@@ -398,7 +398,8 @@ final class LayoutVisualAuditTests: XCTestCase {
                 })
             let expected: [UInt8] = dark ? [22, 20, 16] : (light == .tan ? [240, 228, 211] : [253, 247, 239])
             try await capture("actual-sheet-\(name)", session: session, typeSize: .large,
-                              expectedSheetRGB: expected, view: themedSheets)
+                              expectedSheetRGB: expected, requireRenderedBody: true,
+                              waitForSheet: true, view: themedSheets)
         }
         #else
         throw XCTSkip("Visual audit fixtures run only in a disposable simulator.")
@@ -461,10 +462,8 @@ final class LayoutVisualAuditTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(650))
         hosting.view.layoutIfNeeded()
         afterMount?()
-        if expectedSheetRGB != nil {
-            XCTAssertNotNil(hosting.presentedViewController, "Expected a native sheet presentation")
-        }
-        if expectPartialSheet || waitForSheet {
+        var sheetSamplePoint: CGPoint?
+        if expectPartialSheet || waitForSheet || expectedSheetRGB != nil {
             let presentationDeadline = Date().addingTimeInterval(6)
             while hosting.presentedViewController?.presentationController == nil
                       && Date() < presentationDeadline {
@@ -495,9 +494,14 @@ final class LayoutVisualAuditTests: XCTestCase {
                 XCTAssertTrue(frame.height + 20 < bounds.height || frame.width + 20 < bounds.width,
                               "The Settings sheet must leave the source screen visible")
             }
+            if expectedSheetRGB != nil {
+                // The iPad sheet is centered; a fixed screen fraction can land on its dimming backdrop.
+                sheetSamplePoint = container.convert(CGPoint(x: visible.midX,
+                    y: visible.minY + visible.height * 0.82), to: window)
+            }
         }
         try attach(name, window: window, expectedSheetRGB: expectedSheetRGB,
-                   requireRenderedBody: requireRenderedBody)
+                   sheetSamplePoint: sheetSamplePoint, requireRenderedBody: requireRenderedBody)
         if scroll, let scroller = verticalScrollViews(in: hosting.view)
             .max(by: { $0.bounds.height < $1.bounds.height }) {
             let maximum = max(0, scroller.contentSize.height - scroller.bounds.height + scroller.adjustedContentInset.bottom)
@@ -518,7 +522,7 @@ final class LayoutVisualAuditTests: XCTestCase {
     }
 
     private func attach(_ name: String, window: UIWindow, expectedSheetRGB: [UInt8]? = nil,
-                        requireRenderedBody: Bool = false) throws {
+                        sheetSamplePoint: CGPoint? = nil, requireRenderedBody: Bool = false) throws {
         XCTAssertGreaterThan(window.bounds.width, 250)
         XCTAssertGreaterThan(window.bounds.height, 300)
         let format = UIGraphicsImageRendererFormat()
@@ -564,8 +568,10 @@ final class LayoutVisualAuditTests: XCTestCase {
         }
         if let expectedSheetRGB {
             let rendered = try XCTUnwrap(image.cgImage)
+            let point = try XCTUnwrap(sheetSamplePoint, "Expected a sample inside the actual native sheet")
+            XCTAssertTrue(window.bounds.contains(point))
             let pixel = try XCTUnwrap(rendered.cropping(to: CGRect(
-                x: rendered.width / 2, y: Int(Double(rendered.height) * 0.87), width: 1, height: 1)))
+                x: floor(point.x), y: floor(point.y), width: 1, height: 1)))
             var rgba = [UInt8](repeating: 0, count: 4)
             rgba.withUnsafeMutableBytes { bytes in
                 guard let context = CGContext(data: bytes.baseAddress, width: 1, height: 1, bitsPerComponent: 8,
