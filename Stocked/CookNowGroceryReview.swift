@@ -7,7 +7,15 @@ enum CookNowGroceryReview {
                       inventory: [LocalInventoryItem], listed: [String],
                       servingScale: Double) -> [ReadyGroceryItem] {
         guard classified.readiness != .excluded, servingScale.isFinite, servingScale > 0 else { return [] }
-        let lines = FinderData.quantityLines(classified.recipe.ingredients, inventory: inventory)
+        let ingredients = classified.recipe.ingredients.compactMap { ingredient -> RecipeIngredient? in
+            guard let amount = ingredient.quantity else { return ingredient }
+            let scaled = amount * servingScale
+            guard scaled.isFinite, scaled > 0 else { return nil }
+            var item = ingredient
+            item.quantity = scaled
+            return item
+        }
+        let lines = FinderData.quantityLines(ingredients, inventory: inventory)
         return ReadyGroceryItem.draft(lines: lines, resolutions: classified.resolutions, listed: listed)
     }
 

@@ -71,6 +71,9 @@ struct UserRecipeDetailView: View {
     @Environment(AppSession.self) var session
     @Environment(\.dismiss) var dismiss
     @State var recipe: UserRecipe
+    private let reviewGroceryShortages: Bool
+    @State private var reviewedGroceryDraft: [ReadyGroceryItem] = []
+    @State private var showGroceryReview = false
     @State private var showSubstitutions      = false
     @State private var substitutionScrollTarget: String? = nil
     @State private var scaledServings: Int
@@ -112,7 +115,8 @@ struct UserRecipeDetailView: View {
             .filter { !$0.isEmpty }
     }
 
-    init(recipe: UserRecipe) {
+    init(recipe: UserRecipe, reviewGroceryShortages: Bool = false) {
+        self.reviewGroceryShortages = reviewGroceryShortages
         self._recipe         = State(initialValue: recipe)
         self._scaledServings = State(initialValue: recipe.servings)
         self._notesText      = State(initialValue: recipe.notes)
@@ -149,6 +153,12 @@ struct UserRecipeDetailView: View {
 
     var body: some View {
         detailContent
+            .alert("Add these to Grocery?", isPresented: $showGroceryReview) {
+                Button("Cancel", role: .cancel) { reviewedGroceryDraft = [] }
+                Button("Add to Grocery") { confirmGroceryReview() }
+            } message: {
+                Text(reviewedGroceryDraft.map(\.display).joined(separator: "\n"))
+            }
             .onAppear {
                 session.recordRecipeView(recipe.id)   // #240 — Recently Viewed
                 // Cook Now: the session's serving choice carries into this
@@ -385,6 +395,39 @@ struct UserRecipeDetailView: View {
 
     // ── Cook Now readiness header ─────────────────────────────────
 
+    private func currentGroceryReview() -> [ReadyGroceryItem] {
+        let store = session.guestStore
+        let classified = CookNowCompute.classify(recipe: recipe, store: store, session: cookSession)
+        return CookNowGroceryReview.draft(for: classified, inventory: store.inventoryItems,
+                                         listed: store.groceryItems.map(\.name), servingScale: scaleFactor)
+    }
+
+    private func openGroceryReview() {
+        guard HouseholdSync.shared.authorize(.groceryAdd) else { return }
+        reviewedGroceryDraft = currentGroceryReview()
+        guard !reviewedGroceryDraft.isEmpty else {
+            ToastCenter.shared.info("No new confirmed shortages. Check uncertain items in your kitchen.")
+            return
+        }
+        showGroceryReview = true
+    }
+
+    private func confirmGroceryReview() {
+        defer { reviewedGroceryDraft = [] }
+        guard HouseholdSync.shared.authorize(.groceryAdd) else { return }
+        let confirmed = CookNowGroceryReview.verified(reviewedGroceryDraft, against: currentGroceryReview())
+        guard !confirmed.isEmpty else {
+            ToastCenter.shared.warning("Your kitchen or list changed. Review what’s missing again.")
+            return
+        }
+        session.guestStore.groceryItems.append(contentsOf: confirmed.map {
+            LocalGroceryItem(quantity: $0.count, name: $0.name, isRecommended: true,
+                             recipeSource: recipe.title, recipeId: recipe.id.uuidString, sizeText: $0.size)
+        })
+        HapticManager.success()
+        ToastCenter.shared.success(confirmed.count == 1 ? "Added 1 item to Grocery." : "Added \(confirmed.count) items to Grocery.")
+    }
+
     private func recomputeCookClassification() {
         guard cookSession != nil else { return }
         cookClassification = CookNowCompute.classify(recipe: recipe,
@@ -414,11 +457,8 @@ struct UserRecipeDetailView: View {
                         .scaledFont(12.5)
                         .foregroundStyle(session.themeSecondaryText)
                         .fixedSize(horizontal: false, vertical: true)
-                    Button {
-                        for name in c.missingNames { session.guestStore.addGroceryItem(name: name) }
-                        HapticManager.light()
-                    } label: {
-                        Label("Add Missing to Grocery", systemImage: "cart.badge.plus")
+                    Button(action: openGroceryReview) {
+                        Label("Review Grocery Items", systemImage: "cart.badge.plus")
                             .scaledFont(12, weight: .semibold)
                             .foregroundStyle(Color.stockedAccentInk)
                     }
@@ -652,11 +692,16 @@ struct UserRecipeDetailView: View {
                                 }
                                 // Linked grocery push — consolidates duplicates across recipes
                                 Button {
+                                    if reviewGroceryShortages || cookSession != nil {
+                                        openGroceryReview()
+                                        return
+                                    }
                                     groceryPushCount = session.guestStore.addRecipeIngredientsToGrocery(
                                         recipe.ingredients, recipeName: recipe.title, scale: scaleFactor)
                                     showGroceryPushAlert = true
                                 } label: {
-                                    Label("Add Missing to List", systemImage: "cart.badge.plus")
+                                    Label(reviewGroceryShortages || cookSession != nil ? "Review Grocery Items" : "Add Missing to List",
+                                          systemImage: "cart.badge.plus")
                                         .scaledFont(11, weight: .semibold)
                                         .foregroundStyle(Color.stockedAccentInk)
                                 }

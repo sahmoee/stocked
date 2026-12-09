@@ -90,7 +90,7 @@ struct CookNowResultsView: View {
                 }
             }
             .navigationDestination(isPresented: $goRecipe) {
-                if let openRecipe { UserRecipeDetailView(recipe: openRecipe) }
+                if let openRecipe { UserRecipeDetailView(recipe: openRecipe, reviewGroceryShortages: true) }
             }
             .navigationDestination(isPresented: $goRefresh) { RefreshKitchenView() }
         }
