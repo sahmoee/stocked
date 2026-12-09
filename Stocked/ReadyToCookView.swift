@@ -28,8 +28,7 @@ struct ReadyToCoookNowView: View {
     // Async ready recipes — computed in background, not on main thread (#18)
     @State private var cachedReadyRecipes: [ReadyRecipe] = []
     @State private var isComputingReady = false
-    @State private var isGeneratingRecipe = false
-    @State private var generationMessage: String?
+    @State private var showInventoryRecipe = false
 
     // Trigger recompute when anything that affects readiness changes. Item IDs alone aren't
     // enough — readiness is computed from the pantry NAMES (pantrySet) and the recipe
@@ -127,9 +126,8 @@ struct ReadyToCoookNowView: View {
                 ReadyToCoookContent(
                     cachedReadyRecipes: cachedReadyRecipes,
                     isComputingReady: isComputingReady,
-                    isGeneratingRecipe: isGeneratingRecipe,
-                    generationMessage: generationMessage,
-                    onGenerateRecipe: generateRecipe,
+                    canCreateRecipe: RecipeGeneratorAI.isOnDeviceAvailable,
+                    onGenerateRecipe: { showInventoryRecipe = true },
                     onBrowseOnline: onBrowseOnline
                 )
             }
@@ -148,18 +146,15 @@ struct ReadyToCoookNowView: View {
                 OnlineRecipesLoader.shared.loadIfNeeded()
             }
         }
-    }
-
-    private func generateRecipe() {
-        guard !isGeneratingRecipe else { return }
-        isGeneratingRecipe = true
-        generationMessage = nil
-        Task {
-            let savedID = await MealsReadyNowGenerator.shared.generateAndStore(in: session.guestStore)
-            generationMessage = savedID == nil
-                ? "Couldn't create a recipe right now. Check your connection and try again."
-                : "Created and saved a recipe from your inventory."
-            isGeneratingRecipe = false
+        .sheet(isPresented: $showInventoryRecipe) {
+            AIRecipeGeneratorView(
+                initialIdea: "Make a meal using what I have in my kitchen first.",
+                initialIngredients: Array(session.guestStore.inventoryItems.lazy
+                    .filter { $0.level > 0 }
+                    .map(\.name)
+                    .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+                    .prefix(16))
+            ).environment(session)
         }
     }
 }
@@ -170,8 +165,7 @@ private struct ReadyToCoookContent: View {
     @Environment(\.stockedLayout) private var layoutMetrics
     let cachedReadyRecipes: [ReadyRecipe]
     let isComputingReady: Bool
-    let isGeneratingRecipe: Bool
-    let generationMessage: String?
+    let canCreateRecipe: Bool
     let onGenerateRecipe: () -> Void
     let onBrowseOnline: () -> Void
 
@@ -198,23 +192,15 @@ private struct ReadyToCoookContent: View {
                 if isComputingReady {
                     ProgressView().tint(Color.stockedGold).scaleEffect(0.75)
                 }
-                Button(action: onGenerateRecipe) {
-                    Label(isGeneratingRecipe ? "Creating…" : "Create from inventory",
-                          systemImage: "sparkles")
-                        .scaledFont(12, weight: .bold)
+                if canCreateRecipe {
+                    Button(action: onGenerateRecipe) {
+                        Label("Create From Inventory", systemImage: "sparkles")
+                            .scaledFont(12, weight: .bold)
+                    }
+                    .stockedSecondary(accent: session.themeTextColor)
                 }
-                .stockedSecondary(accent: session.themeTextColor)
-                .disabled(isGeneratingRecipe)
             }
             .padding(.horizontal, 24).padding(.bottom, 10)
-
-            if let generationMessage {
-                Text(generationMessage)
-                    .scaledFont(11, weight: .semibold)
-                    .foregroundStyle(session.themeTextColor.opacity(0.7))
-                    .padding(.horizontal, 24)
-                    .padding(.bottom, 8)
-            }
 
             if cachedReadyRecipes.isEmpty && !isComputingReady {
                 StockedEmptyState(

@@ -35,6 +35,11 @@ struct AIRecipeGeneratorView: View {
 
     @FocusState private var ideaFocused: Bool
 
+    init(initialIdea: String = "", initialIngredients: [String] = []) {
+        _idea = State(initialValue: initialIdea)
+        _haveText = State(initialValue: initialIngredients.joined(separator: ", "))
+    }
+
     private let dietaryOptions = ["Any", "Vegetarian", "Vegan", "Gluten-free", "High-protein"]
     private let timeOptions    = ["Any", "15 min", "30 min", "1 hour"]
 
