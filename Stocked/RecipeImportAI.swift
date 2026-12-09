@@ -63,24 +63,20 @@ nonisolated enum RecipeImportAI {
 
     /// Send recipe text to the Worker and decode a structured recipe. Returns nil on any
     /// failure so the caller can fall back to its on-device parse.
-    static func structure(rawText: String, sourceURL: String? = nil) async -> AIRecipe? {
+    static func structure(rawText: String, defaults: UserDefaults = .standard) async -> AIRecipe? {
         let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.count >= 12 else { return nil }
 
-        // #7/#9 — cached structuring is free, instant, and works offline. Try the
-        // source-URL key first (survives small text shifts like ads/timestamps), then a
-        // hash of the exact text.
+        // The payload, not its source URL, determines the result. A page may change
+        // its quantities or directions without changing the link.
         let textKey = cacheKey(for: trimmed)
-        let urlKey  = sourceURL.flatMap(urlCacheKey)
-        if let urlKey, let hit = loadCached(urlKey) { return hit }
-        if let hit = loadCached(textKey) { return hit }
+        if let hit = loadCached(textKey, defaults: defaults) { return hit }
 
         guard StockedAIPrivacy.allows(.kitchen), StockedWorkerClient.isConfigured,
               let recipe = await callWorker(text: trimmed) else { return nil }
         // The Worker already handles schema repair and route-level retry. Don't
         // issue an extra paid request from the client; keep the local import instead.
-        saveCached(textKey, recipe)
-        if let urlKey { saveCached(urlKey, recipe) }
+        saveCached(textKey, recipe, defaults: defaults)
         return recipe
     }
 
@@ -101,34 +97,34 @@ nonisolated enum RecipeImportAI {
         return parsed
     }
 
-    // MARK: - Result cache (text-hash + source-URL keys, with TTL) — #7/#9
+    // MARK: - Result cache (content and route version, bounded TTL)
     private static let cacheIndexKey = DefaultsKey.recipeImportCacheIndex
     private static let cacheCap = 80
     private static let cacheTTL: TimeInterval = 60 * 60 * 24 * 30   // 30 days
 
     nonisolated private struct Cached: Codable, Sendable { let recipe: AIRecipe; let savedAt: Date }
 
-    private static func cacheKey(for rawText: String) -> String { DefaultsKey.recipeImportCacheTextPrefix + sha(rawText) }
-    private static func urlCacheKey(_ url: String) -> String? {
-        let u = url.trimmingCharacters(in: .whitespacesAndNewlines)
-        return u.isEmpty ? nil : DefaultsKey.recipeImportCacheURLPrefix + sha(u)
+    static func cacheKey(for rawText: String) -> String {
+        let route = StockedWorkerRoute.recipeImport
+        let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        return DefaultsKey.recipeImportCacheTextPrefix + "s\(route.schemaVersion).r\(route.cacheRevision)."
+            + sha(trimmed)
     }
     private static func sha(_ s: String) -> String {
         let digest = SHA256.hash(data: Data(s.utf8))
         return String(digest.map { String(format: "%02x", $0) }.joined().prefix(40))
     }
 
-    private static func loadCached(_ key: String) -> AIRecipe? {
-        guard let data = UserDefaults.standard.data(forKey: key),
+    private static func loadCached(_ key: String, defaults: UserDefaults) -> AIRecipe? {
+        guard let data = defaults.data(forKey: key),
               let entry = try? JSONDecoder().decode(Cached.self, from: data) else { return nil }
         guard Date().timeIntervalSince(entry.savedAt) < cacheTTL else {
-            UserDefaults.standard.removeObject(forKey: key); return nil
+            defaults.removeObject(forKey: key); return nil
         }
         return entry.recipe
     }
 
-    private static func saveCached(_ key: String, _ recipe: AIRecipe) {
-        let ud = UserDefaults.standard
+    private static func saveCached(_ key: String, _ recipe: AIRecipe, defaults ud: UserDefaults) {
         guard let data = try? JSONEncoder().encode(Cached(recipe: recipe, savedAt: Date())) else { return }
         ud.set(data, forKey: key)
         var index = ud.stringArray(forKey: cacheIndexKey) ?? []

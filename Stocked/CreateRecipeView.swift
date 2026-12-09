@@ -413,7 +413,7 @@ struct CreateRecipeView: View {
                         }
                     }
                     Task { @MainActor in
-                        if let ai = await RecipeImportAI.structure(rawText: rawText, sourceURL: prefill.sourceURL) {
+                        if let ai = await RecipeImportAI.structure(rawText: rawText) {
                             applyAIRecipe(ai, source: prefillSource)
                         } else {
                             applyAutofill(from: prefill, sourceName: prefillSource)
