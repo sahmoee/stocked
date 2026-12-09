@@ -73,12 +73,12 @@ nonisolated struct RecipeMediaStore: Sendable {
             attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]
         )
 
-        let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        let digest = Self.contentDigest(data)
         let filename = "\(digest).image"
         let fileURL = rootDirectory.appendingPathComponent(filename, isDirectory: false)
 
         if !FileManager.default.fileExists(atPath: fileURL.path)
-            || !Self.isDecodableImageFile(at: fileURL) {
+            || !Self.isVerifiedOriginalFile(at: fileURL) {
             try data.write(to: fileURL, options: [.atomic])
         }
 
@@ -112,7 +112,7 @@ nonisolated struct RecipeMediaStore: Sendable {
         guard FileManager.default.fileExists(atPath: fileURL.path) else {
             return .failure(.retainedAssetMissing)
         }
-        guard Self.isDecodableImageFile(at: fileURL) else {
+        guard Self.isVerifiedOriginalFile(at: fileURL) else {
             return .failure(.retainedAssetInvalid)
         }
         return .success(.retained(reference: url, fileURL: fileURL))
@@ -123,7 +123,7 @@ nonisolated struct RecipeMediaStore: Sendable {
         switch validateReference(raw) {
         case .success(.retained(_, let fileURL)):
             let data = try Data(contentsOf: fileURL, options: [.mappedIfSafe])
-            guard Self.isDecodableImage(data) else { throw RecipeMediaFailure.retainedAssetInvalid }
+            guard Self.isVerifiedOriginal(data, at: fileURL) else { throw RecipeMediaFailure.retainedAssetInvalid }
             return data
         case .success(.remote):
             throw RecipeMediaFailure.invalidRemoteURL
@@ -146,9 +146,18 @@ nonisolated struct RecipeMediaStore: Sendable {
         return candidate
     }
 
-    private static func isDecodableImageFile(at url: URL) -> Bool {
+    private static func contentDigest(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func isVerifiedOriginalFile(at url: URL) -> Bool {
         guard let data = try? Data(contentsOf: url, options: [.mappedIfSafe]) else { return false }
-        return isDecodableImage(data)
+        return isVerifiedOriginal(data, at: url)
+    }
+
+    private static func isVerifiedOriginal(_ data: Data, at url: URL) -> Bool {
+        // A replacement can be a valid image without being the original referenced by this recipe.
+        isDecodableImage(data) && url.lastPathComponent == "\(contentDigest(data)).image"
     }
 
     static func isDecodableImage(_ data: Data) -> Bool {
