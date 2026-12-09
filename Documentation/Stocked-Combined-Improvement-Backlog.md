@@ -28,3 +28,12 @@ demonstrates a migration is necessary.
 - Ready to Cook: confirmed count, uncertainty/mixed-unit cases and construction of a measured grocery draft passed focused independent Swift assertions. The draft never overwrites an existing list row. Ambiguous duplicate lines, unresolved amounts and unconfirmed swaps are not guessed or silently added. Full app, interactive sheet and exact device build verification remain.
 
 - **Follow-up candidate (after 466):** Combined receipt page retry, post-cook pantry preview and guarded undo, household grocery change explanations, and the private product contribution draft without conflicts. All eight touched production Swift files match their reviewed standalone revisions. Swift parsing and six synthetic harnesses passed; exact native iPhone/iPad testing remains pending. The product draft has no submission path. This candidate has not been installed, uploaded, or pushed.
+
+
+## Build 469 verification (December 9)
+
+- Installed on Key’s iPhone only. No GitHub or TestFlight release for this candidate.
+- Both simulators: 65 focused tests, including broader screen capture, Kitchen Transfer, first run/Undo, and previously integrated pantry/receipt/recipe regressions. Standard and large-text Kitchen Transfer snapshots reviewed on both sizes. Signed phone iCloud transfer was not exercised.
+- 468 cumulative evidence: 36 additional offline household, merge, fake iCloud transfer, and disk-write recovery tests on each simulator; not a live household sync test. Watch timer policy and nested signature were checked; on-wrist disconnected alerts remain unverified.
+- Mac importer recovery reviewed offline; public catalogue parity remains unverified and the public product draft does not submit. Share only after authenticated release-channel, photo-rights, and opt-in checks. Keep this separate from local reliability.
+- New iPad landscape Home and Settings fixture runs separately from the 469 portrait verification. Its result is not assumed by this checkpoint.
