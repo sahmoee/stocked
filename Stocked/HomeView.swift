@@ -34,7 +34,9 @@ nonisolated enum HomeReadyToCookPolicy {
             return Calendar.current.startOfDay(for: expiry) <= cutoff
         }.sorted { ($0.expirationDate ?? .distantFuture) < ($1.expirationDate ?? .distantFuture) }
 
-        var result: [Pick] = []
+        // Keep only the best `limit` matches. Candidates with the same expiry
+        // day (including no expiry) retain Cook Now’s original relevance order.
+        var result: [(pick: Pick, expiryDay: Date?)] = []
         for candidate in classified {
             guard !Task.isCancelled else { return [] }
             let recipe = candidate.recipe
@@ -53,10 +55,18 @@ nonisolated enum HomeReadyToCookPolicy {
                     resolution.status == .inStock && KitchenAvailability.nameMatches(resolution.name, item.name)
                 }
             }
-            result.append(Pick(recipe: recipe, useSoonIngredient: reason?.name))
-            if result.count == limit { break }
+            let pick = Pick(recipe: recipe, useSoonIngredient: reason?.name)
+            let expiryDay = reason?.expirationDate.map { Calendar.current.startOfDay(for: $0) }
+            if let expiryDay, let index = result.firstIndex(where: {
+                $0.expiryDay.map { $0 > expiryDay } ?? true
+            }) {
+                if result.count == limit { result.removeLast() }
+                result.insert((pick, expiryDay), at: index)
+            } else if result.count < limit {
+                result.append((pick, expiryDay))
+            }
         }
-        return result
+        return result.map(\.pick)
     }
 }
 
