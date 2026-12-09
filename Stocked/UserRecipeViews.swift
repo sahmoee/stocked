@@ -95,8 +95,7 @@ struct UserRecipeDetailView: View {
     @State private var detailMetrics          = UserRecipeDetailMetrics.empty
     @State private var substitutionIngredientIDs: Set<UUID> = []
     @State private var substitutionPickerIngredient: RecipeIngredient? = nil
-    @State private var ingredientsExpanded = false
-    @State private var instructionsExpanded = false
+    @State private var recipeSection: RecipeEditorialSection = .ingredients
 
     // ── Cook Now integration (Direction B) ────────────────────────
     // Present only when a CookNowSession is in the environment (the user
@@ -271,16 +270,7 @@ struct UserRecipeDetailView: View {
         ToolbarItem(placement: .topBarTrailing) {
             Menu {
                 if !recipe.belongsToMyCollection || !session.guestStore.userRecipes.contains(where: { $0.id == recipe.id }) {
-                    Button("Save to My Collection", systemImage: "bookmark") {
-                        var saved = recipe
-                        saved.collectionSavedByUser = true
-                        if session.guestStore.userRecipes.contains(where: { $0.id == saved.id }) {
-                            session.guestStore.updateUserRecipe(saved)
-                        } else {
-                            session.guestStore.addUserRecipe(saved)
-                        }
-                        recipe = saved
-                    }
+                    Button("Save to My Collection", systemImage: "bookmark", action: saveToCollection)
                 }
                 if RecipeBrowserPolicy.url(recipe.attributedSourceURL ?? "") != nil {
                     Button("View original recipe", systemImage: "safari") { showOriginalRecipe = true }
@@ -490,29 +480,14 @@ struct UserRecipeDetailView: View {
     private var detailContent: some View {
         ZStack {
             session.themeBgColor.ignoresSafeArea()
-            ScrollViewReader { scrollProxy in
-              ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 20) {
+            ScrollView(showsIndicators: false) {
+                LazyVStack(alignment: .leading, spacing: 20, pinnedViews: [.sectionHeaders]) {
 
-                    // Hero
-                    ZStack(alignment: .bottom) {
-                        RecipeHeroImage(
-                            imageData: recipe.imageData,
-                            imageURL: recipe.imageURL,
-                            recipeName: recipe.title,
-                            height: 220
-                        )
-                            .frame(maxWidth: .infinity).frame(height: 220).clipped().clipShape(RoundedRectangle(cornerRadius: StockedUI.cornerRadiusMd))
-                        if recipe.imageData == nil {
-                            HStack {
-                                Spacer()
-                                Label("Tap to add your own photo", systemImage: "camera.fill")
-                                    .scaledFont(10).foregroundStyle(Color.stockedWhite)
-                                    .padding(.horizontal, 10).padding(.vertical, 5)
-                                    .background(Color.black.opacity(0.45)).clipShape(RoundedRectangle(cornerRadius: StockedUI.cornerRadiusLg)).padding(10)
-                            }
-                        }
-                    }.padding(.horizontal, 20)
+                    RecipeEditorialCover(title: recipe.title.recipeDisplayTitle, byline: recipe.sourceName) {
+                        RecipeHeroImage(imageData: recipe.imageData, imageURL: recipe.imageURL,
+                                        recipeName: recipe.title, height: 290)
+                    }
+                    .padding(.horizontal, 20)
 
                     RecipeCreditsView(recipe: recipe).padding(.horizontal, 20)
 
@@ -524,11 +499,6 @@ struct UserRecipeDetailView: View {
 
                     // Title + meta
                     VStack(alignment: .leading, spacing: 8) {
-                        Text(recipe.title.recipeDisplayTitle)
-                            .scaledFont(24, weight: .bold, design: .serif)
-
-                            .foregroundStyle(session.themeTextColor)
-
                         // Cook history
                         if let history = cookHistoryLabel {
                             HStack(spacing: 6) {
@@ -573,8 +543,8 @@ struct UserRecipeDetailView: View {
                         HStack(spacing: 16) {
                             // Use estimated cook time from steps if not set
                             let displayTime: String = {
-                                if !recipe.cookTime.isEmpty { return recipe.cookTime }
-                                return CookTimeEstimator.estimate(from: recipe.instructions) ?? "–"
+                                if !recipe.cookTime.isEmpty { return "Cook \(recipe.cookTime)" }
+                                return CookTimeEstimator.estimate(from: recipe.instructions).map { "Est. " + $0 } ?? "Time not listed"
                             }()
                             metaBadge(icon: "clock",  text: displayTime)
                             metaBadge(icon: "flame",  text: recipe.difficulty)
@@ -582,297 +552,6 @@ struct UserRecipeDetailView: View {
                         // Servings on its own row so it doesn't crowd the time/difficulty badges
                         metaBadge(icon: "person.2", text: "\(recipe.servings) servings")
                     }.padding(.horizontal, 24)
-
-                    // ── Serving scaler ────────────────────────────────────
-                    HStack(spacing: 12) {
-                        Text("Scale servings")
-                            .scaledFont(13, weight: .semibold)
-                            .foregroundStyle(session.themeSecondaryText)
-                        Spacer()
-                        HStack(spacing: 0) {
-                            Button { if scaledServings > 1 { scaledServings -= 1 } } label: {
-                                Image(systemName: "minus").scaledFont(13, weight: .semibold)
-                                    .foregroundStyle(session.themeTextColor)
-                                    .frame(width: 36, height: 36).contentShape(Rectangle())
-                            }.buttonStyle(.plain)
-                            Text("\(scaledServings)")
-                                .scaledFont(18, weight: .bold, design: .serif)
-                                .foregroundStyle(Color.stockedAccentInk).frame(minWidth: 32)
-                            Button { scaledServings += 1 } label: {
-                                Image(systemName: "plus").scaledFont(13, weight: .semibold)
-                                    .foregroundStyle(session.themeTextColor)
-                                    .frame(width: 36, height: 36).contentShape(Rectangle())
-                            }.buttonStyle(.plain)
-                        }
-                        .stockedPastelCard(radius: StockedUI.cornerRadiusSm)
-
-                        if scaledServings != recipe.servings {
-                            Button {
-                                var updated = recipe
-                                updated.servings = scaledServings
-                                session.guestStore.updateUserRecipe(updated)
-                                recipe = updated
-                            } label: {
-                                Text("Save")
-                                    .scaledFont(12, weight: .bold)
-                                    .foregroundStyle(Color.stockedWhite)
-                                    .padding(.horizontal, 12).padding(.vertical, 6)
-                                    .background(Color.stockedGold).clipShape(Capsule())
-                            }.buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.horizontal, 24)
-                    .padding(14)
-                    .stockedPastelCard(radius: StockedUI.cornerRadiusMd)
-                    .padding(.horizontal, 24)
-
-                    // ── Nutrition summary ─────────────────────────────────
-                    if let n = nutritionSummary {
-                        let dri = DRITable.adult
-                        VStack(spacing: 0) {
-                            HStack(spacing: 0) {
-                                nutriStat(label: "Cal",
-                                          value: "\(n.cal)",
-                                          dv: "\(DRITable.percent(Double(n.cal), of: Double(dri.calories)))%")
-                                Divider().frame(height: 40)
-                                nutriStat(label: "Protein",
-                                          value: "\(n.protein)g",
-                                          dv: "\(DRITable.percent(n.protein, of: dri.protein))%")
-                                Divider().frame(height: 40)
-                                nutriStat(label: "Carbs",
-                                          value: "\(n.carbs)g",
-                                          dv: "\(DRITable.percent(n.carbs, of: dri.totalCarbs))%")
-                                Divider().frame(height: 40)
-                                nutriStat(label: "Fat",
-                                          value: "\(n.fat)g",
-                                          dv: "\(DRITable.percent(n.fat, of: dri.totalFat))%")
-                            }
-                            HStack {
-                                Spacer()
-                                Text("% Daily Value per serving · 2000 cal diet")
-                                    .scaledFont(9)
-                                    .foregroundStyle(session.themeSecondaryText)
-                                    .padding(.horizontal, 12).padding(.bottom, 6)
-                            }
-                        }
-                        .stockedPastelCard(radius: StockedUI.cornerRadiusMd)
-                        .padding(.horizontal, 24)
-                    }
-
-                    // ── Ingredients ───────────────────────────────────────
-                    if !recipe.ingredients.isEmpty {
-                        VStack(alignment: .leading, spacing: 10) {
-                            HStack {
-                                Button {
-                                    withAnimation(StockedMotion.ui(.standard)) { ingredientsExpanded.toggle() }
-                                } label: {
-                                    Label("Ingredients", systemImage: ingredientsExpanded ? "chevron.down" : "chevron.right")
-                                        .scaledFont(16, weight: .bold, design: .serif)
-                                        .foregroundStyle(session.themeTextColor)
-                                        .fixedSize(horizontal: true, vertical: false)
-                                }
-                                .buttonStyle(.plain)
-                                .a11yButton(ingredientsExpanded ? "Collapse ingredients" : "Expand ingredients")
-                                Spacer()
-                                if RecipeImportAI.isAvailable {
-                                    Button { Task { await fixIngredientsWithAI() } } label: {
-                                        HStack(spacing: 4) {
-                                            if aiFixingIngredients { ProgressView().controlSize(.mini) }
-                                            else { Image(systemName: "wand.and.stars").scaledFont(10) }
-                                            Text(aiFixingIngredients ? "Fixing…" : "Fix ingredients")
-                                                .scaledFont(10.5, weight: .semibold)
-                                        }
-                                        .foregroundStyle(Color.stockedAccentInk)
-                                        .padding(.horizontal, 7).padding(.vertical, 4)
-                                        .background(Color.stockedGold.opacity(0.12)).clipShape(Capsule())
-                                    }
-                                    .buttonStyle(.plain)
-                                    .disabled(aiFixingIngredients)
-                                    .a11yButton("Fix ingredients with AI")
-                                }
-                                // Linked grocery push — consolidates duplicates across recipes
-                                Button {
-                                    if reviewGroceryShortages || cookSession != nil {
-                                        openGroceryReview()
-                                        return
-                                    }
-                                    groceryPushCount = session.guestStore.addRecipeIngredientsToGrocery(
-                                        recipe.ingredients, recipeName: recipe.title, scale: scaleFactor)
-                                    showGroceryPushAlert = true
-                                } label: {
-                                    Label(reviewGroceryShortages || cookSession != nil ? "Review Grocery Items" : "Add Missing to List",
-                                          systemImage: "cart.badge.plus")
-                                        .scaledFont(11, weight: .semibold)
-                                        .foregroundStyle(Color.stockedAccentInk)
-                                }
-                                .buttonStyle(.plain)
-                                .alert("Added to Grocery List", isPresented: $showGroceryPushAlert) {
-                                    Button("OK", role: .cancel) {}
-                                } message: {
-                                    Text(groceryPushCount == 0
-                                         ? "You already have everything for this recipe."
-                                         : "\(groceryPushCount) missing ingredient\(groceryPushCount == 1 ? "" : "s") added under \"\(recipe.title)\".")
-                                }
-                            }
-                            if ingredientsExpanded {
-                            ForEach(recipe.ingredients) { ing in
-                                VStack(alignment: .leading, spacing: 4) {
-                                    HStack(spacing: 10) {
-                                        Circle()
-                                            .fill(ing.isOptional ? Color.stockedGold.opacity(0.4) : Color.stockedGold)
-                                            .frame(width: 6, height: 6)
-                                        // Scale amount if numeric
-                                        Text(scaledAmount(ing.amount) + " " + ing.name)
-                                            .font(.stockedSystem(size: RecipeTextPrefs.shared.scaled(14))).foregroundStyle(session.themeTextColor)
-                                        if ing.isOptional {
-                                            Text("(optional)").scaledFont(11)
-                                                .foregroundStyle(session.themeSecondaryText)
-                                        }
-                                        Spacer()
-                                        Button {
-                                            substitutionPickerIngredient = ing
-                                        } label: {
-                                            HStack(spacing: 3) {
-                                                Text(substitutionIngredientIDs.contains(ing.id) ? "Choose Sub" : "Add Sub")
-                                                    .scaledFont(9, weight: .semibold)
-                                                Image(systemName: "arrow.left.arrow.right.circle").scaledFont(9)
-                                            }
-                                            .foregroundStyle(Color.stockedAccentInk)
-                                            .padding(.horizontal, 6).padding(.vertical, 3)
-                                            .background(Color.stockedGold.opacity(0.12)).clipShape(Capsule())
-                                        }.buttonStyle(.plain)
-                                            .a11yButton("Choose or add a substitution for \(ing.name)")
-                                    }
-                                    if let brand = ing.brand {
-                                        Text(brand).scaledFont(11).foregroundStyle(Color.stockedAccentInk).padding(.leading, 16)
-                                    }
-                                }
-                            }
-                            }
-                        }
-                        .padding(16)
-                        .stockedPastelCard(radius: StockedUI.cornerRadiusMd).padding(.horizontal, 24)
-                    }
-
-                    // ── Instructions ──────────────────────────────────────
-                    if !displaySteps.isEmpty {
-                        VStack(alignment: .leading, spacing: 12) {
-                            HStack {
-                                Button {
-                                    withAnimation(StockedMotion.ui(.standard)) { instructionsExpanded.toggle() }
-                                } label: {
-                                    Label("Instructions", systemImage: instructionsExpanded ? "chevron.down" : "chevron.right")
-                                        .scaledFont(16, weight: .bold, design: .serif)
-                                        .foregroundStyle(session.themeTextColor)
-                                }
-                                .buttonStyle(.plain)
-                                .a11yButton(instructionsExpanded ? "Collapse instructions" : "Expand instructions")
-                                Spacer()
-                                // AI cleanup — reorders, de-dupes, and rewrites garbled or
-                                // missing steps via the Worker; falls back silently offline.
-                                if RecipeImportAI.isAvailable {
-                                    Button {
-                                        Task { await fixInstructionsWithAI() }
-                                    } label: {
-                                        HStack(spacing: 4) {
-                                            if aiFixing {
-                                                ProgressView().controlSize(.mini)
-                                            } else {
-                                                Image(systemName: "wand.and.stars").scaledFont(11)
-                                            }
-                                            Text(aiFixing ? "Fixing…" : "Fix with AI")
-                                                .scaledFont(12, weight: .semibold)
-                                        }
-                                        .foregroundStyle(Color.stockedAccentInk)
-                                        .padding(.horizontal, 9).padding(.vertical, 4)
-                                        .background(Color.stockedGold.opacity(0.12))
-                                        .clipShape(Capsule())
-                                    }
-                                    .buttonStyle(.plain)
-                                    .disabled(aiFixing)
-                                    .a11yButton("Fix instructions with AI")
-                                }
-                            }
-                            // #9 live cooking — steps mentioning a duration get a tappable
-                            // timer chip (notification + Live Activity backed).
-                            if instructionsExpanded {
-                                ForEach(Array(displaySteps.enumerated()), id: \.offset) { i, step in
-                                    TimedStepRow(stepNumber: i + 1, stepText: step, timerEngine: timerEngine)
-                                }
-                            }
-                        }
-                        .padding(16)
-                        .stockedPastelCard(radius: StockedUI.cornerRadiusMd).padding(.horizontal, 24)
-                    }
-
-                    // ── Notes ─────────────────────────────────────────────
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Text("Notes")
-                                .scaledFont(16, weight: .bold, design: .serif)
-                                .foregroundStyle(session.themeTextColor)
-                            Spacer()
-                            Button(showNotesEdit ? "Done" : "Edit") {
-                                if showNotesEdit {
-                                    var updated = recipe
-                                    updated.notes = notesText
-                                    session.guestStore.updateUserRecipe(updated)
-                                    recipe = updated
-                                }
-                                showNotesEdit.toggle()
-                            }
-                            .scaledFont(13, weight: .semibold)
-                            .foregroundStyle(Color.stockedAccentInk)
-                            .buttonStyle(.plain)
-                        }
-                        if showNotesEdit {
-                            TextEditor(text: $notesText)
-                                .stockedTextEditorContent(minimumHeight: 80)
-                                .stockedInputSurface()
-                        } else {
-                            Text(recipe.notes.isEmpty ? "Tap Edit to add notes — modifications, tips, what you'd change next time." : recipe.notes)
-                                .scaledFont(14)
-                                .foregroundStyle(recipe.notes.isEmpty
-                                    ? session.themeTextColor.opacity(0.35)
-                                    : session.themeTextColor)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                    .padding(16)
-                    .stockedPastelCard(radius: StockedUI.cornerRadiusMd).padding(.horizontal, 24)
-
-                    // Substitutions
-                    RecipeSubstitutionsSection(
-                        ingredientNames: recipe.ingredients.map { $0.name },
-                        isExpanded: $showSubstitutions,
-                        scrollTarget: $substitutionScrollTarget
-                    )
-                    .id("recipe-substitutions")
-
-                    // Kitchen Tips
-                    RecipeKitchenTipsSection()
-
-                    Button {
-                        planningContext = .recipe(
-                            title: recipe.title,
-                            ingredients: recipe.ingredients.map {
-                                [$0.amount, $0.name].filter { !$0.isEmpty }.joined(separator: " ")
-                            },
-                            servings: scaledServings,
-                            imageURL: recipe.imageURL,
-                            suggestedDay: 1
-                        )
-                    } label: {
-                        Label("Plan in Cook Later", systemImage: "calendar.badge.plus")
-                            .scaledFont(15, weight: .semibold, design: .serif)
-                            .foregroundStyle(session.themeTextColor)
-                            .frame(maxWidth: .infinity).padding(.vertical, 15)
-                            .background(Color.stockedGold.opacity(0.12))
-                            .clipShape(RoundedRectangle(cornerRadius: StockedUI.cornerRadiusXL))
-                            .overlay(RoundedRectangle(cornerRadius: StockedUI.cornerRadiusXL)
-                                .stroke(Color.stockedGold.opacity(0.4), lineWidth: 1))
-                    }
-                    .buttonStyle(.plain).padding(.horizontal, 24)
 
                     // Start Cooking
                     NavigationLink(destination: RecipeOverviewView(
@@ -887,15 +566,351 @@ struct UserRecipeDetailView: View {
                             .frame(maxWidth: .infinity).padding(.vertical, 16)
                             .background(Color.stockedCharcoal).clipShape(RoundedRectangle(cornerRadius: StockedUI.cornerRadiusXL))
                     }
-                    .buttonStyle(.plain).padding(.horizontal, 24).padding(.bottom, 40)
+                    .buttonStyle(.plain).padding(.horizontal, 24)
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 12) { editorialActions }
+                        VStack(alignment: .leading, spacing: 12) { editorialActions }
+                    }
+                    .padding(.horizontal, 24)
+
+                    Section {
+                        VStack(alignment: .leading, spacing: 18) {
+                            switch recipeSection {
+                            case .ingredients: editorialIngredients
+                            case .directions: editorialDirections
+                            case .moreInfo: editorialMoreInfo
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    } header: {
+                        RecipeEditorialSectionPicker(selection: $recipeSection)
+                    }
                     // Cook count, last-cooked date and the past-meal record are written once,
                     // by CookingFlow.finishMeal(), when the cook is actually finished.
                 }
                 .padding(.top, 20)
-                .frame(maxWidth: .infinity, alignment: .leading)
-              }
-              .stockedTrackedScrollScope()
+                .padding(.bottom, 28)
+                .frame(maxWidth: 760)
+                .frame(maxWidth: .infinity)
             }
+            .stockedTrackedScrollScope()
+        }
+    }
+
+    @ViewBuilder private var editorialIngredients: some View {
+        // ── Serving scaler ────────────────────────────────────
+        HStack(spacing: 12) {
+            Text("Scale servings")
+                .scaledFont(13, weight: .semibold)
+                .foregroundStyle(session.themeSecondaryText)
+            Spacer()
+            HStack(spacing: 0) {
+                Button { if scaledServings > 1 { scaledServings -= 1 } } label: {
+                    Image(systemName: "minus").scaledFont(13, weight: .semibold)
+                        .foregroundStyle(session.themeTextColor)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityLabel("Decrease servings")
+                Text("\(scaledServings)")
+                    .scaledFont(18, weight: .bold, design: .serif)
+                    .foregroundStyle(Color.stockedAccentInk).frame(minWidth: 32)
+                Button { scaledServings += 1 } label: {
+                    Image(systemName: "plus").scaledFont(13, weight: .semibold)
+                        .foregroundStyle(session.themeTextColor)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityLabel("Increase servings")
+            }
+            .stockedPastelCard(radius: StockedUI.cornerRadiusSm)
+
+            if scaledServings != recipe.servings {
+                Button {
+                    var updated = recipe
+                    updated.servings = scaledServings
+                    session.guestStore.updateUserRecipe(updated)
+                    recipe = updated
+                } label: {
+                    Text("Save")
+                        .scaledFont(12, weight: .bold)
+                        .foregroundStyle(Color.stockedWhite)
+                        .padding(.horizontal, 12).padding(.vertical, 6)
+                        .background(Color.stockedGold).clipShape(Capsule())
+                }.buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 24)
+        .padding(14)
+        .stockedPastelCard(radius: StockedUI.cornerRadiusMd)
+        .padding(.horizontal, 24)
+
+        // ── Ingredients ───────────────────────────────────────
+        if !recipe.ingredients.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 12) {
+                    if RecipeImportAI.isAvailable {
+                        Button { Task { await fixIngredientsWithAI() } } label: {
+                            HStack(spacing: 4) {
+                                if aiFixingIngredients { ProgressView().controlSize(.mini) }
+                                else { Image(systemName: "wand.and.stars").scaledFont(10) }
+                                Text(aiFixingIngredients ? "Fixing…" : "Fix ingredients")
+                                    .scaledFont(10.5, weight: .semibold)
+                            }
+                            .foregroundStyle(Color.stockedAccentInk)
+                            .padding(.horizontal, 7).padding(.vertical, 4)
+                            .background(Color.stockedGold.opacity(0.12)).clipShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(aiFixingIngredients)
+                        .a11yButton("Fix ingredients with AI")
+                    }
+                    // Linked grocery push — consolidates duplicates across recipes
+                    Button {
+                        if reviewGroceryShortages || cookSession != nil {
+                            openGroceryReview()
+                            return
+                        }
+                        groceryPushCount = session.guestStore.addRecipeIngredientsToGrocery(
+                            recipe.ingredients, recipeName: recipe.title, scale: scaleFactor)
+                        showGroceryPushAlert = true
+                    } label: {
+                        Label(reviewGroceryShortages || cookSession != nil ? "Review Grocery Items" : "Add Missing to List",
+                              systemImage: "cart.badge.plus")
+                            .scaledFont(11, weight: .semibold)
+                            .foregroundStyle(Color.stockedAccentInk)
+                    }
+                    .buttonStyle(.plain)
+                    .alert("Added to Grocery List", isPresented: $showGroceryPushAlert) {
+                        Button("OK", role: .cancel) {}
+                    } message: {
+                        Text(groceryPushCount == 0
+                             ? "You already have everything for this recipe."
+                             : "\(groceryPushCount) missing ingredient\(groceryPushCount == 1 ? "" : "s") added under \"\(recipe.title)\".")
+                    }
+                }
+                ForEach(recipe.ingredients) { ing in
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 10) {
+                            Circle()
+                                .fill(ing.isOptional ? Color.stockedGold.opacity(0.4) : Color.stockedGold)
+                                .frame(width: 6, height: 6)
+                            // Scale amount if numeric
+                            Text(scaledAmount(ing.amount) + " " + ing.name)
+                                .font(.stockedSystem(size: RecipeTextPrefs.shared.scaled(14))).foregroundStyle(session.themeTextColor)
+                            if ing.isOptional {
+                                Text("(optional)").scaledFont(11)
+                                    .foregroundStyle(session.themeSecondaryText)
+                            }
+                            Spacer()
+                            Button {
+                                substitutionPickerIngredient = ing
+                            } label: {
+                                HStack(spacing: 3) {
+                                    Text(substitutionIngredientIDs.contains(ing.id) ? "Choose Sub" : "Add Sub")
+                                        .scaledFont(9, weight: .semibold)
+                                    Image(systemName: "arrow.left.arrow.right.circle").scaledFont(9)
+                                }
+                                .foregroundStyle(Color.stockedAccentInk)
+                                .padding(.horizontal, 6).padding(.vertical, 3)
+                                .background(Color.stockedGold.opacity(0.12)).clipShape(Capsule())
+                            }.buttonStyle(.plain)
+                                .a11yButton("Choose or add a substitution for \(ing.name)")
+                        }
+                        if let brand = ing.brand {
+                            Text(brand).scaledFont(11).foregroundStyle(Color.stockedAccentInk).padding(.leading, 16)
+                        }
+                    }
+                }
+            }
+            .padding(16)
+            .stockedPastelCard(radius: StockedUI.cornerRadiusMd).padding(.horizontal, 24)
+        }
+
+        else { Text("No ingredients are listed.").padding(.horizontal, 24) }
+    }
+
+    @ViewBuilder private var editorialDirections: some View {
+        // ── Instructions ──────────────────────────────────────
+        if !displaySteps.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Text("Directions").font(.headline).accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    // AI cleanup — reorders, de-dupes, and rewrites garbled or
+                    // missing steps via the Worker; falls back silently offline.
+                    if RecipeImportAI.isAvailable {
+                        Button {
+                            Task { await fixInstructionsWithAI() }
+                        } label: {
+                            HStack(spacing: 4) {
+                                if aiFixing {
+                                    ProgressView().controlSize(.mini)
+                                } else {
+                                    Image(systemName: "wand.and.stars").scaledFont(11)
+                                }
+                                Text(aiFixing ? "Fixing…" : "Fix with AI")
+                                    .scaledFont(12, weight: .semibold)
+                            }
+                            .foregroundStyle(Color.stockedAccentInk)
+                            .padding(.horizontal, 9).padding(.vertical, 4)
+                            .background(Color.stockedGold.opacity(0.12))
+                            .clipShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(aiFixing)
+                        .a11yButton("Fix instructions with AI")
+                    }
+                }
+                // #9 live cooking — steps mentioning a duration get a tappable
+                // timer chip (notification + Live Activity backed).
+                    ForEach(Array(displaySteps.enumerated()), id: \.offset) { i, step in
+                        TimedStepRow(stepNumber: i + 1, stepText: step, timerEngine: timerEngine)
+                    }
+            }
+            .padding(16)
+            .stockedPastelCard(radius: StockedUI.cornerRadiusMd).padding(.horizontal, 24)
+        }
+
+        else { Text("No directions are listed.").padding(.horizontal, 24) }
+    }
+
+    @ViewBuilder private var editorialMoreInfo: some View {
+        // ── Nutrition summary ─────────────────────────────────
+        if let n = nutritionSummary {
+            let dri = DRITable.adult
+            VStack(spacing: 0) {
+                HStack(spacing: 0) {
+                    nutriStat(label: "Cal",
+                              value: "\(n.cal)",
+                              dv: "\(DRITable.percent(Double(n.cal), of: Double(dri.calories)))%")
+                    Divider().frame(height: 40)
+                    nutriStat(label: "Protein",
+                              value: "\(n.protein)g",
+                              dv: "\(DRITable.percent(n.protein, of: dri.protein))%")
+                    Divider().frame(height: 40)
+                    nutriStat(label: "Carbs",
+                              value: "\(n.carbs)g",
+                              dv: "\(DRITable.percent(n.carbs, of: dri.totalCarbs))%")
+                    Divider().frame(height: 40)
+                    nutriStat(label: "Fat",
+                              value: "\(n.fat)g",
+                              dv: "\(DRITable.percent(n.fat, of: dri.totalFat))%")
+                }
+                HStack {
+                    Spacer()
+                    Text("% Daily Value per serving · 2000 cal diet")
+                        .scaledFont(9)
+                        .foregroundStyle(session.themeSecondaryText)
+                        .padding(.horizontal, 12).padding(.bottom, 6)
+                }
+            }
+            .stockedPastelCard(radius: StockedUI.cornerRadiusMd)
+            .padding(.horizontal, 24)
+        }
+
+        // ── Notes ─────────────────────────────────────────────
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Notes")
+                    .scaledFont(16, weight: .bold, design: .serif)
+                    .foregroundStyle(session.themeTextColor)
+                Spacer()
+                Button(showNotesEdit ? "Done" : "Edit") {
+                    if showNotesEdit {
+                        var updated = recipe
+                        updated.notes = notesText
+                        session.guestStore.updateUserRecipe(updated)
+                        recipe = updated
+                    }
+                    showNotesEdit.toggle()
+                }
+                .scaledFont(13, weight: .semibold)
+                .foregroundStyle(Color.stockedAccentInk)
+                .buttonStyle(.plain)
+            }
+            if showNotesEdit {
+                TextEditor(text: $notesText)
+                    .stockedTextEditorContent(minimumHeight: 80)
+                    .stockedInputSurface()
+            } else {
+                Text(recipe.notes.isEmpty ? "Tap Edit to add notes — modifications, tips, what you'd change next time." : recipe.notes)
+                    .scaledFont(14)
+                    .foregroundStyle(recipe.notes.isEmpty
+                        ? session.themeTextColor.opacity(0.35)
+                        : session.themeTextColor)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(16)
+        .stockedPastelCard(radius: StockedUI.cornerRadiusMd).padding(.horizontal, 24)
+
+        // Substitutions
+        RecipeSubstitutionsSection(
+            ingredientNames: recipe.ingredients.map { $0.name },
+            isExpanded: $showSubstitutions,
+            scrollTarget: $substitutionScrollTarget
+        )
+        .id("recipe-substitutions")
+
+        // Kitchen Tips
+        RecipeKitchenTipsSection()
+
+        Button {
+            planningContext = .recipe(
+                title: recipe.title,
+                ingredients: recipe.ingredients.map {
+                    [$0.amount, $0.name].filter { !$0.isEmpty }.joined(separator: " ")
+                },
+                servings: scaledServings,
+                imageURL: recipe.imageURL,
+                suggestedDay: 1
+            )
+        } label: {
+            Label("Plan in Cook Later", systemImage: "calendar.badge.plus")
+                .scaledFont(15, weight: .semibold, design: .serif)
+                .foregroundStyle(session.themeTextColor)
+                .frame(maxWidth: .infinity).padding(.vertical, 15)
+                .background(Color.stockedGold.opacity(0.12))
+                .clipShape(RoundedRectangle(cornerRadius: StockedUI.cornerRadiusXL))
+                .overlay(RoundedRectangle(cornerRadius: StockedUI.cornerRadiusXL)
+                    .stroke(Color.stockedGold.opacity(0.4), lineWidth: 1))
+        }
+        .buttonStyle(.plain).padding(.horizontal, 24)
+
+                    recipeDetailTags
+                    RecipeEditorialRelatedRecipes(cuisine: recipe.cuisine, excludingID: recipe.id)
+    }
+
+    @ViewBuilder private var editorialActions: some View {
+        if !recipe.belongsToMyCollection || !session.guestStore.userRecipes.contains(where: { $0.id == recipe.id }) {
+            Button("Save to My Collection", systemImage: "bookmark", action: saveToCollection)
+                .buttonStyle(.bordered)
+        } else {
+            Label("Saved", systemImage: "bookmark.fill").foregroundStyle(session.themeSecondaryText)
+        }
+        ShareLink(item: recipe.title.recipeDisplayTitle) {
+            Label("Share Title", systemImage: "square.and.arrow.up")
+        }
+        .buttonStyle(.bordered)
+    }
+
+    private func saveToCollection() {
+        var saved = recipe
+        saved.collectionSavedByUser = true
+        if session.guestStore.userRecipes.contains(where: { $0.id == saved.id }) {
+            session.guestStore.updateUserRecipe(saved)
+        } else {
+            session.guestStore.addUserRecipe(saved)
+        }
+        recipe = saved
+    }
+
+    @ViewBuilder private var recipeDetailTags: some View {
+        let tags = ([recipe.cuisine] + (recipe.categories ?? []) + recipe.tags)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        if !tags.isEmpty {
+            Text(tags.joined(separator: " · "))
+                .font(.subheadline)
+                .foregroundStyle(session.themeSecondaryText)
+                .padding(.horizontal, 24)
         }
     }
 
@@ -1110,6 +1125,139 @@ struct RecipeKitchenTipsSection: View {
         .padding(.horizontal, 24)
         .onAppear {
             if tips.isEmpty { tips = CookingTipsDatabase.shared.randomTips(3) }
+        }
+    }
+}
+
+// Shared reading surface for Stocked's saved and online recipe details.
+enum RecipeEditorialSection: String, CaseIterable, Identifiable {
+    case ingredients = "Ingredients"
+    case directions = "Directions"
+    case moreInfo = "More Info"
+
+    var id: Self { self }
+}
+
+struct RecipeEditorialSectionPicker: View {
+    @Environment(AppSession.self) private var session
+    @Binding var selection: RecipeEditorialSection
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { choices }
+            Menu {
+                ForEach(RecipeEditorialSection.allCases) { section in
+                    Button {
+                        selection = section
+                    } label: {
+                        if selection == section {
+                            Label(section.rawValue, systemImage: "checkmark")
+                        } else {
+                            Text(section.rawValue)
+                        }
+                    }
+                }
+            } label: {
+                Label(selection.rawValue, systemImage: "chevron.up.chevron.down")
+                    .font(.subheadline.bold())
+                    .foregroundStyle(session.themeTextColor)
+                    .frame(minHeight: 44, alignment: .leading)
+            }
+            .accessibilityLabel("Recipe section")
+            .accessibilityValue(selection.rawValue)
+        }
+        .padding(.horizontal, 24)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(session.themeBgColor)
+        .overlay(alignment: .bottom) { Divider().allowsHitTesting(false) }
+    }
+
+    private var choices: some View {
+        ForEach(RecipeEditorialSection.allCases) { section in
+            Button {
+                selection = section
+            } label: {
+                Text(section.rawValue)
+                    .font(.subheadline.weight(selection == section ? .bold : .medium))
+                    .foregroundStyle(selection == section ? session.themeTextColor : session.themeSecondaryText)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(.horizontal, 8)
+                    .frame(minHeight: 44)
+                    .overlay(alignment: .bottom) {
+                        if selection == section {
+                            Capsule().fill(session.accentColor).frame(height: 3).accessibilityHidden(true)
+                        }
+                    }
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(selection == section ? .isSelected : [])
+        }
+    }
+}
+
+struct RecipeEditorialCover<Artwork: View>: View {
+    let title: String
+    let byline: String?
+    @ViewBuilder let artwork: () -> Artwork
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.largeTitle.bold())
+                .accessibilityAddTraits(.isHeader)
+            if let byline, !byline.isEmpty {
+                Text(byline).font(.subheadline)
+            }
+        }
+        .foregroundStyle(.white)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(20)
+        .frame(maxWidth: .infinity, minHeight: 290, alignment: .bottomLeading)
+        .background(alignment: .top) {
+            ZStack(alignment: .top) {
+                artwork().accessibilityHidden(true).frame(maxWidth: .infinity)
+                LinearGradient(stops: [
+                    .init(color: .black.opacity(0.50), location: 0),
+                    .init(color: .black.opacity(0.70), location: 0.50),
+                    .init(color: .black, location: 1)
+                ], startPoint: .top, endPoint: .bottom)
+                .frame(height: 290)
+                .accessibilityHidden(true)
+            }
+        }
+        .background(.black)
+        .clipShape(RoundedRectangle(cornerRadius: StockedUI.cornerRadiusMd))
+    }
+}
+
+struct RecipeEditorialRelatedRecipes: View {
+    @Environment(AppSession.self) private var session
+    let cuisine: String
+    var excludingID: UUID? = nil
+
+    var body: some View {
+        let category = cuisine.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !category.isEmpty, category.lowercased() != "other" {
+            let related = session.guestStore.userRecipes.lazy.filter {
+                $0.id != excludingID && $0.belongsToMyCollection && $0.cuisine.caseInsensitiveCompare(category) == .orderedSame
+            }.prefix(3)
+            if !related.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Related in My Collection").font(.headline).accessibilityAddTraits(.isHeader)
+                    ForEach(Array(related)) { relatedRecipe in
+                        NavigationLink {
+                            UserRecipeDetailView(recipe: relatedRecipe)
+                        } label: {
+                            Label(relatedRecipe.title.recipeDisplayTitle, systemImage: "book")
+                                .frame(minHeight: 44, alignment: .leading)
+                        }
+                    }
+                }
+                .foregroundStyle(session.themeTextColor)
+                .padding(.horizontal, 24)
+            }
         }
     }
 }
