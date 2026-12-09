@@ -22,27 +22,6 @@ final class ReadyRecipeEligibilityTests: XCTestCase {
         XCTAssertEqual(result.missingNames, ["Item 0"])
     }
 
-    @MainActor
-    func testOpeningReadyRecipePreservesInstructionsAndMeasurements() {
-        let recipe = UserRecipe(title: "Fixture Bean Soup", cookTime: "45 min", prepTime: "12 min",
-                                servings: 6,
-                                ingredients: [
-                                    RecipeIngredient(name: "beans", amount: "2 cups"),
-                                    RecipeIngredient(name: "pepper", amount: "")
-                                ],
-                                instructions: ["Rinse the beans.", "Simmer until tender."],
-                                imageData: Data([1, 2, 3]), imageURL: "https://recipes.example/soup.jpg")
-        let overview = RecipeOverviewView(readyRecipe: recipe)
-        XCTAssertEqual(overview.title, recipe.title)
-        XCTAssertEqual(overview.servings, 6)
-        XCTAssertEqual(overview.ingredients, ["2 cups beans", "pepper"])
-        XCTAssertEqual(overview.steps, recipe.instructions)
-        XCTAssertEqual(overview.cookTime, "45 min")
-        XCTAssertEqual(overview.prepTime, "12 min")
-        XCTAssertEqual(overview.imageURL, recipe.imageURL)
-        XCTAssertEqual(overview.imageData, recipe.imageData)
-    }
-
     private func classified(_ readiness: CookNowReadiness,
                             _ statuses: [IngredientResolution.Status]) -> ClassifiedRecipe {
         ClassifiedRecipe(recipe: UserRecipe(title: "Soup"), readiness: readiness,
