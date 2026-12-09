@@ -35,7 +35,7 @@ struct RecipeFinderPreview: View {
                     if hit.record.required > 0 {
                         VStack(alignment: .leading, spacing: 8) {
                             Label("Your kitchen", systemImage: "refrigerator").font(.stocked(.headline))
-                            Text("You have \(hit.record.have) of \(hit.record.required) ingredients")
+                            Text("Enough on hand for \(hit.record.confirmedHave) of \(hit.record.required) ingredients")
                             if hit.record.missing > 0 { Text("Missing \(hit.record.missing) ingredients") }
                             if hit.record.uncertain > 0 { Text("Check \(hit.record.uncertain) quantities before cooking.") }
                         }.font(.stocked(.body)).padding(16)

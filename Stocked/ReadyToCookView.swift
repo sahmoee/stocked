@@ -8,8 +8,13 @@ private struct ReadyRecipe: Identifiable {
     let ingredients: [String]
     let source: String
     let score: Int
-    let missing: [String]
+    let classified: ClassifiedRecipe
     let substitutions: [String]
+    var missing: [String] { classified.missingNames }
+    var unconfirmed: [String] {
+        classified.resolutions.compactMap { if case .unconfirmed = $0.status { return $0.name }; return nil }
+    }
+    var isReady: Bool { classified.canShowReadyWithoutPlanChanges }
     let substitutionsNeedReview: Bool
     let imageURL: String?
     let imageData: Data?
@@ -55,13 +60,8 @@ struct ReadyToCoookNowView: View {
         })
         let result = snapshot.classified.compactMap { classified -> ReadyRecipe? in
             guard classified.readiness != .excluded else { return nil }
-            let unresolved = classified.resolutions.compactMap { resolution -> String? in
-                switch resolution.status {
-                case .missing, .unconfirmed: return resolution.name
-                default: return nil
-                }
-            }
-            guard unresolved.count <= 5 else { return nil }
+            let unresolved = classified.unresolvedCount
+            guard unresolved <= 5 else { return nil }
             var substitutions: [String] = []
             var needsReview = false
             for resolution in classified.resolutions {
@@ -78,7 +78,8 @@ struct ReadyToCoookNowView: View {
                 if case .optional = $0.status { return false }
                 return true
             }.count
-            let score = required == 0 ? 0 : Int(Double(required - unresolved.count) / Double(required) * 100)
+            let score = required == 0 ? 0
+                : Int(Double(classified.exactCount + classified.substitutionCount) / Double(required) * 100)
             let source: String
             if ownIDs.contains(classified.recipe.id) { source = "My Recipes" }
             else if generatedIDs.contains(classified.recipe.id) { source = "AI Generated" }
@@ -89,13 +90,16 @@ struct ReadyToCoookNowView: View {
                 ingredients: classified.recipe.ingredientNames,
                 source: source,
                 score: score,
-                missing: unresolved,
+                classified: classified,
                 substitutions: substitutions,
                 substitutionsNeedReview: needsReview,
                 imageURL: classified.recipe.imageURL, imageData: classified.recipe.imageData
             )
         }.sorted {
-            if $0.missing.count != $1.missing.count { return $0.missing.count < $1.missing.count }
+            if $0.isReady != $1.isReady { return $0.isReady }
+            if $0.classified.unresolvedCount != $1.classified.unresolvedCount {
+                return $0.classified.unresolvedCount < $1.classified.unresolvedCount
+            }
             return $0.score > $1.score
         }
 
@@ -165,7 +169,7 @@ private struct ReadyToCoookContent: View {
     let onGenerateRecipe: () -> Void
     let onBrowseOnline: () -> Void
 
-    private var readyNow: Int { cachedReadyRecipes.count }
+    private var readyNow: Int { cachedReadyRecipes.filter(\.isReady).count }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -265,16 +269,16 @@ private struct ReadyToCookThumb: View {
 private struct ReadyToCoookRecipeRow: View {
     @Environment(AppSession.self) var session
     let recipe: ReadyRecipe
-    @State private var addedToList: Int? = nil   // #3 feedback
+    @State private var groceryReview: [String] = []
+    @State private var showGroceryReview = false
+    @State private var groceryMessage: String?
 
-    private var isReady: Bool { recipe.missing.count <= 5 }
-    private var pct: Int {
-        guard !recipe.ingredients.isEmpty else { return 100 }
-        return Int(finite: safeDivide(Double(recipe.ingredients.count - recipe.missing.count), by: Double(recipe.ingredients.count)) * 100, fallback: 100)
-    }
+    private var isReady: Bool { recipe.isReady }
+    private var pct: Int { recipe.score }
 
     var body: some View {
-        NavigationLink(destination: RecipeOverviewView(
+        VStack(alignment: .leading, spacing: 4) {
+          NavigationLink(destination: RecipeOverviewView(
             title: recipe.title, servings: 2, ingredients: recipe.ingredients,
             imageURL: recipe.imageURL, imageData: recipe.imageData)
         ) {
@@ -292,7 +296,60 @@ private struct ReadyToCoookRecipeRow: View {
             .overlay(rowOverlay)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+          .buttonStyle(.plain)
+          if !recipe.missing.isEmpty && HouseholdSync.shared.can(.groceryAdd) {
+              Button("Review Grocery Items", systemImage: "cart.badge.plus") {
+                  groceryReview = currentGroceryNames()
+                  if groceryReview.isEmpty {
+                      groceryMessage = "No missing ingredients to add right now."
+                  } else {
+                      showGroceryReview = true
+                  }
+              }
+              .stockedSecondary(accent: session.themeTextColor)
+          }
+          if let groceryMessage {
+              Text(groceryMessage).font(.stocked(.footnote))
+                  .foregroundStyle(session.themeSecondaryText)
+          }
+        }
+        .alert("Add these to Grocery?", isPresented: $showGroceryReview) {
+            Button("Cancel", role: .cancel) {}
+            Button("Add to Grocery") { addReviewedGrocery() }
+        } message: {
+            Text(groceryReview.joined(separator: ", "))
+        }
+    }
+
+    private func currentGroceryNames() -> [String] {
+        let store = session.guestStore
+        let current = CookNowCompute.classify(recipe: recipe.classified.recipe, store: store, session: nil)
+        guard current.readiness != .excluded else { return [] }
+        var result: [String] = []
+        for raw in current.missingNames {
+            let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty,
+                  !GroceryDedup.isDuplicate(name, in: store.groceryItems.map(\.name)),
+                  !GroceryDedup.isDuplicate(name, in: result) else { continue }
+            result.append(name)
+        }
+        return result
+    }
+
+    private func addReviewedGrocery() {
+        guard HouseholdSync.shared.authorize(.groceryAdd) else { return }
+        guard groceryReview == currentGroceryNames() else {
+            groceryMessage = "Your kitchen or list changed. Review what’s missing again."
+            return
+        }
+        let store = session.guestStore
+        let before = store.groceryItems.count
+        for name in groceryReview {
+            store.addToGroceryIfMissing(name, recommended: true, recipeSource: recipe.title)
+        }
+        let count = store.groceryItems.count - before
+        groceryMessage = count == 1 ? "Added 1 item to Grocery." : "Added \(count) items to Grocery."
+        if count > 0 { HapticManager.success() }
     }
 
     private var iconView: some View {
@@ -336,27 +393,12 @@ private struct ReadyToCoookRecipeRow: View {
                     .scaledFont(10)
                     .foregroundStyle(session.themeTextColor.opacity(0.7))
                     .fixedSize(horizontal: false, vertical: true)
-                // #3 — one-tap add missing ingredients to grocery.
-                Button {
-                    var added = 0
-                    for ing in recipe.missing {
-                        let n = ing.trimmingCharacters(in: .whitespaces)
-                        guard !n.isEmpty,
-                              !session.guestStore.groceryItems.contains(where: { $0.name.lowercased() == n.lowercased() })
-                        else { continue }
-                        session.guestStore.addToGroceryIfMissing(n, recommended: true, recipeSource: recipe.title)
-                        added += 1
-                    }
-                    addedToList = added
-                    HapticManager.success()
-                } label: {
-                    Label(addedToList == nil ? "Add \(recipe.missing.count) to list" : "Added ✓",
-                          systemImage: addedToList == nil ? "cart.badge.plus" : "checkmark")
-                        .scaledFont(10, weight: .bold)
-                        .foregroundStyle(Color.stockedAccentInk)
-                }
-                .buttonStyle(.plain)
-                .padding(.top, 2)
+            }
+            if !recipe.unconfirmed.isEmpty {
+                Text("Check: \(recipe.unconfirmed.prefix(2).joined(separator: ", "))")
+                    .scaledFont(10)
+                    .foregroundStyle(session.themeSecondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if !recipe.substitutions.isEmpty {
                 Text((recipe.substitutionsNeedReview ? "Review swap: " : "Using swap: ")
@@ -378,14 +420,15 @@ private struct ReadyToCoookRecipeRow: View {
                     .background(Color.stockedGold.opacity(0.14))
                     .clipShape(Capsule())
             } else if isReady {
-                Text(recipe.missing.isEmpty ? "Ready Now" : "Ready Now · Needs \(recipe.missing.count)")
+                Text(recipe.classified.readiness == .readyWithSwap ? "Ready with Swap" : "Ready Now")
                     .scaledFont(9, weight: .bold)
                     .foregroundStyle(Color.stockedWhite)
                     .padding(.horizontal, 7).padding(.vertical, 3)
                     .background(Color.stockedGold)
                     .clipShape(Capsule())
             } else {
-                Text("Missing \(recipe.missing.count)")
+                Text(recipe.classified.usesReservedIngredients ? "Uses Reserved Food"
+                     : recipe.unconfirmed.isEmpty && !recipe.missing.isEmpty ? "\(recipe.missing.count) Short" : "Check Ingredients")
                     .scaledFont(9, weight: .semibold)
                     .foregroundStyle(session.themeTextColor.opacity(0.7))
                     .padding(.horizontal, 7).padding(.vertical, 3)

@@ -129,6 +129,13 @@ nonisolated struct ClassifiedRecipe: Identifiable, Codable, Sendable, Equatable 
     /// 0…1 use-soon tie-breaker (see UseUpScore). Optional so results persisted before it existed decode.
     var useUpScore: Double? = nil
     var usesReservedIngredients: Bool { !usesReserved.isEmpty }
+    /// Keep genuinely ready choices distinct from incomplete and reserved meals.
+    var canShowReadyWithoutPlanChanges: Bool {
+        readiness.isReadyNow && !usesReservedIngredients &&
+            unresolvedCount == 0 && reviewCount == 0 &&
+            (exactCount > 0 || substitutionCount > 0)
+    }
+
 
     var id: UUID { recipe.id }
 
