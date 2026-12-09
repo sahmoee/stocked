@@ -64,28 +64,40 @@ nonisolated enum RecipeImportAI {
     /// Send recipe text to the Worker and decode a structured recipe. Returns nil on any
     /// failure so the caller can fall back to its on-device parse.
     static func structure(rawText: String) async -> AIRecipe? {
-        await structure(rawText: rawText, defaults: .standard) { text in
-            guard StockedAIPrivacy.allows(.kitchen), StockedWorkerClient.isConfigured else { return nil }
-            return await callWorker(text: text)
-        }
+        await productionSession.structure(rawText: rawText)
     }
 
-    /// The injected structurer also lets tests exercise real cache reuse without contacting a provider.
-    static func structure(rawText: String, defaults: UserDefaults,
-                          hosted: @Sendable (String) async -> AIRecipe?) async -> AIRecipe? {
-        let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.count >= 12 else { return nil }
+    private static let productionSession = StructuringSession(suiteName: nil) { text in
+        guard StockedAIPrivacy.allows(.kitchen), StockedWorkerClient.isConfigured else { return nil }
+        return await callWorker(text: text)
+    }
 
-        // The payload, not its source URL, determines the result. A page may change
-        // its quantities or directions without changing the link.
-        let textKey = cacheKey(for: trimmed)
-        if let hit = loadCached(textKey, defaults: defaults) { return hit }
+    /// Each session owns one provider and one cache domain. Separate injected
+    /// contexts cannot accidentally join production work merely by matching text.
+    actor StructuringSession {
+        private let defaults: UserDefaults?
+        private let hosted: @Sendable (String) async -> AIRecipe?
 
-        guard let recipe = await hosted(trimmed) else { return nil }
-        // The Worker already handles schema repair and route-level retry. Don't
-        // issue an extra paid request from the client; keep the local import instead.
-        saveCached(textKey, recipe, defaults: defaults)
-        return recipe
+        init(suiteName: String?, hosted: @escaping @Sendable (String) async -> AIRecipe?) {
+            if let suiteName {
+                defaults = UserDefaults(suiteName: suiteName)
+            } else {
+                defaults = .standard
+            }
+            self.hosted = hosted
+        }
+
+        func structure(rawText: String) async -> AIRecipe? {
+            let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let defaults, trimmed.count >= 12, !Task.isCancelled else { return nil }
+
+            // A recipe can change quantities or directions without changing the URL.
+            let key = RecipeImportAI.cacheKey(for: trimmed)
+            if let hit = RecipeImportAI.loadCached(key, defaults: defaults) { return hit }
+            guard let recipe = await hosted(trimmed), recipe.isUsable else { return nil }
+            RecipeImportAI.saveCached(key, recipe, defaults: defaults)
+            return Task.isCancelled ? nil : recipe
+        }
     }
 
     private static func callWorker(text: String) async -> AIRecipe? {
