@@ -253,7 +253,7 @@ struct KitchenTransferView: View {
                 }
                 Spacer()
                 Image(systemName: "refrigerator.fill")
-                    .scaledFont(28).foregroundStyle(Color.stockedAccentInk)
+                    .scaledFont(28).foregroundStyle(Color.stockedWhite)
             }
 
             let columns = dynamicTypeSize.isAccessibilitySize ? 1 : 2
@@ -271,7 +271,7 @@ struct KitchenTransferView: View {
 
     private func summaryPill(_ value: String, _ label: String) -> some View {
         VStack(spacing: 2) {
-            Text(value).scaledFont(18, weight: .bold, design: .serif).foregroundStyle(Color.stockedAccentInk)
+            Text(value).scaledFont(18, weight: .bold, design: .serif).foregroundStyle(Color.stockedWhite)
             Text(label).scaledFont(11).foregroundStyle(Color.stockedWhite.opacity(0.7))
         }
         .frame(maxWidth: .infinity)
