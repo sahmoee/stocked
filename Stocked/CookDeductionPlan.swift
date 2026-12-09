@@ -31,6 +31,42 @@ nonisolated enum CookDeductionPlan {
         return result
     }
 
+    struct AppliedChange: Equatable, Sendable {
+        let before: LocalInventoryItem
+        let after: LocalInventoryItem
+    }
+
+    struct UndoReceipt: Equatable, Sendable {
+        let changes: [AppliedChange]
+        let addedGroceries: [LocalGroceryItem]
+    }
+
+    /// Restore only rows still equal to the actual committed post-cook values.
+    /// Other household edits survive; changes to affected rows block the undo.
+    static func reversing(_ receipt: UndoReceipt, inventory: [LocalInventoryItem],
+                          groceries: [LocalGroceryItem])
+        -> (inventory: [LocalInventoryItem], groceries: [LocalGroceryItem])? {
+        guard !receipt.changes.isEmpty else { return nil }
+        var restored = inventory
+        var seen = Set<UUID>()
+        for change in receipt.changes {
+            let id = change.after.id
+            guard change.before.id == id, seen.insert(id).inserted,
+                  let index = inventory.firstIndex(where: { $0.id == id }),
+                  inventory[index] == change.after,
+                  !inventory[(index + 1)...].contains(where: { $0.id == id })
+            else { return nil }
+            restored[index] = change.before
+        }
+        var generated = Set<UUID>()
+        for row in receipt.addedGroceries {
+            guard generated.insert(row.id).inserted else { return nil }
+            let matches = groceries.filter { $0.id == row.id }
+            guard matches.count == 1, matches.first == row else { return nil }
+        }
+        return (restored, groceries.filter { !generated.contains($0.id) })
+    }
+
     static func preview(
         selected: [(name: String, portion: Double)],
         inventory: [LocalInventoryItem],

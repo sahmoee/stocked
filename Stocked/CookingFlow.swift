@@ -1723,7 +1723,9 @@ struct CookingFlashcardView: View {
                               !reviewed.changes.isEmpty, HouseholdSync.shared.myCanEdit,
                               HouseholdSync.shared.authorize(.inventoryEdit) else { return false }
                         if !didDeduct && active.completeCurrentSession() {
-                            pantryChangeCount = session.guestStore.applyCookDeduction(reviewed)
+                            pantryChangeCount = session.guestStore.applyCookDeduction(reviewed) {
+                                pantryChangeCount = 0
+                            }
                         }
                         didDeduct = true
                         return true
