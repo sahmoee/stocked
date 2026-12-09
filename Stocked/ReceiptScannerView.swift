@@ -72,6 +72,7 @@ struct ReceiptScannerView: View {
     @State private var phase:        Phase  = .instructions
     @State private var capturedText  = ""
     @State private var lineItems:    [ReceiptLineItem] = []
+    @State private var receiptRetryExclusions: Set<String> = []
     @State private var scanState:    ScanState = .idle   // #18: unified state
     @State private var isProcessing  = false             // kept for existing call-site compat
     @State private var errorMsg      = ""
@@ -121,6 +122,7 @@ struct ReceiptScannerView: View {
                     if #available(iOS 16.0, *) {
                         LiveTextScannerPanel(onCapture: { text in
                             guard phase == .scanning else { return }
+                            if !isAddingAnotherPage { receiptRetryExclusions.removeAll() }
                             capturedText = text
                             detectedStore = detectStoreName(from: text)
                             parseReceiptWithAI(text)
@@ -445,6 +447,7 @@ struct ReceiptScannerView: View {
                                 HapticManager.select()
                             }
                             Button(role: .destructive) {
+                                receiptRetryExclusions.formUnion(lineItems.filter { !$0.isChecked }.map(receiptRetryKey))
                                 withAnimation { lineItems.removeAll { !$0.isChecked } }
                                 HapticManager.warning()
                             } label: { Text("Remove unchecked items") }
@@ -1167,7 +1170,10 @@ extension ReceiptScannerView {
     private func beginReceiptImage() -> UUID {
         stopReceiptWork()
         phase = .review
-        if !isAddingAnotherPage { lineItems = [] }
+        if !isAddingAnotherPage {
+            lineItems = []
+            receiptRetryExclusions.removeAll()
+        }
         capturedText = ""
         detectedStore = ""
         errorMsg = ""
@@ -1261,6 +1267,7 @@ extension ReceiptScannerView {
         TAX 0.00
         TOTAL 47.82
         """
+        if !isAddingAnotherPage { receiptRetryExclusions.removeAll() }
         capturedText = demo
         parseReceiptWithAI(demo, allowCloud: false)
         phase = .review
@@ -1332,12 +1339,15 @@ extension ReceiptScannerView {
 
     /// Every parse path (photo, OCR text, offline fallback) lands here, so a second
     /// page of a long receipt is appended to the reviewed list instead of replacing it.
+    private func receiptRetryKey(_ line: ReceiptLineItem) -> String {
+        let raw = FoodNameMatcher.normalized(line.rawText)
+        return raw.isEmpty ? FoodNameMatcher.normalized(line.resolved) : raw
+    }
+
     private func setParsed(_ items: [ReceiptLineItem], preservingReviewedRows: Bool = false) {
         if preservingReviewedRows {
-            lineItems = ReceiptReviewRetry.merging(reviewed: lineItems, recovered: items) { line in
-                let raw = FoodNameMatcher.normalized(line.rawText)
-                return raw.isEmpty ? FoodNameMatcher.normalized(line.resolved) : raw
-            }
+            lineItems = ReceiptReviewRetry.merging(reviewed: lineItems, recovered: items,
+                                                   excluding: receiptRetryExclusions, key: receiptRetryKey)
             return
         }
         guard isAddingAnotherPage else { lineItems = items; return }

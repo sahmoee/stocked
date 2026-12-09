@@ -19,6 +19,12 @@ final class ReceiptReviewRetryTests: XCTestCase {
         XCTAssertFalse(merged[1].isChecked)
     }
 
+    func testRetryDoesNotRestoreADeletedRow() {
+        let result = ReceiptReviewRetry.merging(reviewed: ["rice"], recovered: ["bread", "oil"],
+                                               excluding: ["bread"]) { $0.lowercased() }
+        XCTAssertEqual(result, ["rice", "oil"])
+    }
+
     func testEmptyOrUnidentifiableRetryCannotReplaceAnyReview() {
         XCTAssertEqual(ReceiptReviewRetry.merging(reviewed: ["Reviewed"], recovered: ["", "REVIEWED"]) {
             $0.lowercased()
