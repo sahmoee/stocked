@@ -68,8 +68,14 @@ nonisolated extension Color {
 // MARK: - Brand Colors
 nonisolated extension Color {
     // Core backgrounds
-    private static let pastelCanvas = UIColor(red: 0.992, green: 0.969, blue: 0.937, alpha: 1)
-    private static let tanCanvas = UIColor(red: 0.780, green: 0.671, blue: 0.506, alpha: 1)
+    private static func paletteUIColor(_ hex: UInt32, alpha: CGFloat = 1) -> UIColor {
+        UIColor(red: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,
+                blue: CGFloat(hex & 0xFF) / 255, alpha: alpha)
+    }
+    private static let pastelCanvas = paletteUIColor(StockedLightCanvas.pastel)
+    private static let tanCanvas = paletteUIColor(StockedLightCanvas.tan)
+    private static let pastelSurface = paletteUIColor(StockedLightCanvas.pastelSurface)
+    private static let tanSurface = paletteUIColor(StockedLightCanvas.tanSurface)
     private static let darkCanvas = UIColor(red: 0.086, green: 0.078, blue: 0.063, alpha: 1)
     static let stockedBg = stockedPalette(pastel: pastelCanvas, tan: tanCanvas, role: .bg)
     static let stockedDarkBg = stockedVariantAware(.bg, legacy: darkCanvas)
@@ -79,6 +85,14 @@ nonisolated extension Color {
     static func stockedSheetCanvas(light: StockedLightTheme, dark: Bool, variant: StockedDesignVariant) -> Color {
         if let palette = variant.palette(dark: dark) { return palette.color(.bg) }
         return Color(uiColor: dark ? darkCanvas : (light == .tan ? tanCanvas : pastelCanvas))
+    }
+
+    /// Resolve the selected surface before handing it to the presentation host,
+    /// which can ask for its colors outside the custom theme traits.
+    static func stockedSheetSurface(light: StockedLightTheme, dark: Bool, variant: StockedDesignVariant) -> Color {
+        if let palette = variant.palette(dark: dark) { return palette.color(.surface) }
+        if dark { return darkElevatedSurface }
+        return Color(uiColor: light == .tan ? tanSurface : pastelSurface)
     }
 
     // Charcoal — buttons, tab bar, cards on tan
@@ -155,7 +169,7 @@ nonisolated extension Color {
     static func appButton(_ dark: Bool)  -> Color { dark ? Color(white: 0.22) : stockedCharcoal }
     // Ivory reading cards on the warm cream canvas; dark mode retains warm depth.
     // Pastel accents are separate fills so small text remains readable.
-    static let lightSurface = stockedPalette(pastel: UIColor(red: 1.000, green: 0.984, blue: 0.965, alpha: 1), tan: UIColor(red: 0.890, green: 0.820, blue: 0.710, alpha: 1), role: .surface)
+    static let lightSurface = stockedPalette(pastel: pastelSurface, tan: tanSurface, role: .surface)
     static let darkElevatedSurface = stockedVariantAware(.surface, legacy: UIColor(red: 0.176, green: 0.161, blue: 0.137, alpha: 1)) // #2D2923
     static func appSurface(_ dark: Bool) -> Color { dark ? darkElevatedSurface : lightSurface }
 
@@ -171,10 +185,10 @@ nonisolated extension Color {
     // contrast, and Reduce Transparency remain one coherent theme contract.
     static func widgetSurface(_ dark: Bool, increasedContrast: Bool, reduceTransparency: Bool) -> Color {
         if dark { return increasedContrast ? stockedVariantAware(.surface, legacy: UIColor(red: 0.205, green: 0.188, blue: 0.158, alpha: 1)) : darkElevatedSurface }
-        if increasedContrast { return stockedPalette(pastel: UIColor(red: 0.965, green: 0.937, blue: 0.894, alpha: 1), tan: UIColor(red: 0.890, green: 0.820, blue: 0.710, alpha: 1), role: .surface) }
+        if increasedContrast { return stockedPalette(pastel: UIColor(red: 0.965, green: 0.937, blue: 0.894, alpha: 1), tan: paletteUIColor(StockedLightCanvas.tan), role: .surface) }
         return reduceTransparency ? lightSurface : stockedPalette(
             pastel: UIColor(red: 1.000, green: 0.980, blue: 0.953, alpha: 0.92),
-            tan: UIColor(red: 0.890, green: 0.820, blue: 0.710, alpha: 0.96), role: .surface)
+            tan: paletteUIColor(StockedLightCanvas.tanSurface, alpha: 0.96), role: .surface)
     }
 
     static func widgetPrimaryText(_ dark: Bool) -> Color { appText(dark) }

@@ -184,7 +184,13 @@ final class DesignVariantTests: XCTestCase {
             $0.userInterfaceStyle = .light
             $0[StockedLightThemeTrait.self] = .tan
         }
-        XCTAssertEqual(hex(bg.resolvedColor(with: tanCurrent)), 0xC7AB81, "Tan canvas is unchanged by default")
+        XCTAssertEqual(hex(bg.resolvedColor(with: tanCurrent)), 0xF0E4D3, "Tan uses the warmer linen canvas")
+        XCTAssertEqual(hex(UIColor(Color.stockedSheetCanvas(light: .tan, dark: false, variant: .current))), 0xF0E4D3)
+        let tanCard = UIColor(Color.appSurface(false)).resolvedColor(with: tanCurrent)
+        XCTAssertEqual(hex(tanCard), 0xF9F0E5)
+        XCTAssertEqual(hex(UIColor(Color.stockedSheetSurface(light: .tan, dark: false, variant: .current))), hex(tanCard))
+        XCTAssertEqual(hex(UIColor(Color.stockedSheetSurface(light: .pastel, dark: false, variant: .current))), 0xFFFBF6)
+        XCTAssertEqual(hex(UIColor(Color.stockedSheetSurface(light: .tan, dark: true, variant: .current))), 0x2D2923)
 
         let evening = UITraitCollection {
             $0.userInterfaceStyle = .dark

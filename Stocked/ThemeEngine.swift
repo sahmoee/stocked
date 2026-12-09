@@ -14,7 +14,9 @@ extension AppSession {
     var themeButtonColor: Color { variantPalette?.color(.fill) ?? Color.appButton(isDarkMode) }
     var themeTextColor:   Color { Color.appText(isDarkMode) }
     var themeSecondaryText: Color { Color.appSecondary(isDarkMode) }
-    var themeCardColor:   Color { Color.appSurface(isDarkMode) }
+    var themeCardColor: Color {
+        Color.stockedSheetSurface(light: lightTheme, dark: isDarkMode, variant: designVariant)
+    }
     var themeContrastAccent: Color { Color.contrastAccent(isDarkMode) }
     var themeTabColor:    Color { themeCardColor }
     var isAppleStockTheme: Bool { true }

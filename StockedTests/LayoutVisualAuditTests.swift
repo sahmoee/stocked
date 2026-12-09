@@ -190,12 +190,17 @@ final class LayoutVisualAuditTests: XCTestCase {
               session.householdCode.isEmpty else {
             throw XCTSkip("Use an unsigned-in simulator without a linked household.")
         }
-        let source = Text("Stocked source screen")
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(session.themeBgColor.ignoresSafeArea())
-            .sheet(isPresented: .constant(true)) { StockedSettingsSheet() }
-        try await capture("settings-partial-sheet", session: session, typeSize: .large,
-                          requireRenderedBody: true, expectPartialSheet: true, view: AnyView(source))
+        let previousLight = session.lightTheme
+        let previousDark = session.isDarkMode
+        defer { session.lightTheme = previousLight; session.isDarkMode = previousDark }
+        for (theme, dark, name) in [(StockedLightTheme.pastel, false, "pastel"), (.tan, false, "tan"), (.tan, true, "dark")] {
+            session.lightTheme = theme
+            session.isDarkMode = dark
+            let source = NavigationStack { HomeView() }
+                .sheet(isPresented: .constant(true)) { StockedSettingsSheet() }
+            try await capture("settings-over-home-\(name)", session: session, typeSize: .large,
+                              requireRenderedBody: true, expectPartialSheet: true, view: AnyView(source))
+        }
         #endif
     }
 
@@ -209,9 +214,12 @@ final class LayoutVisualAuditTests: XCTestCase {
             throw XCTSkip("Use an unsigned-in simulator without a linked household.")
         }
         let previous = session.isDarkMode
-        defer { session.isDarkMode = previous }
-        for (name, dark, size) in [("light", false, DynamicTypeSize.large),
-                                   ("dark-ax5", true, .accessibility5)] {
+        let previousLight = session.lightTheme
+        defer { session.isDarkMode = previous; session.lightTheme = previousLight }
+        for (name, light, dark, size) in [("pastel", StockedLightTheme.pastel, false, DynamicTypeSize.large),
+                                          ("tan", .tan, false, .large),
+                                          ("dark-ax5", .tan, true, .accessibility5)] {
+            session.lightTheme = light
             session.isDarkMode = dark
             try await capture("photo-add-widgets-\(name)", session: session, typeSize: size,
                               requireRenderedBody: true, waitForSheet: true, afterMount: {
@@ -231,9 +239,12 @@ final class LayoutVisualAuditTests: XCTestCase {
             throw XCTSkip("Use an unsigned-in simulator without a linked household.")
         }
         let previous = session.isDarkMode
-        defer { session.isDarkMode = previous }
-        for (name, dark, size) in [("light", false, DynamicTypeSize.large),
-                                   ("dark-ax5", true, .accessibility5)] {
+        let previousLight = session.lightTheme
+        defer { session.isDarkMode = previous; session.lightTheme = previousLight }
+        for (name, light, dark, size) in [("pastel", StockedLightTheme.pastel, false, DynamicTypeSize.large),
+                                          ("tan", .tan, false, .large),
+                                          ("dark-ax5", .tan, true, .accessibility5)] {
+            session.lightTheme = light
             session.isDarkMode = dark
             try await capture("photo-add-item-\(name)", session: session, typeSize: size,
                               requireRenderedBody: true, view: AnyView(AddItemSheet(defaultZone: "Pantry")))
@@ -385,7 +396,7 @@ final class LayoutVisualAuditTests: XCTestCase {
                     .presentationDetents([.medium])
                     .presentationDragIndicator(.visible)
                 })
-            let expected: [UInt8] = dark ? [22, 20, 16] : (light == .tan ? [199, 171, 129] : [253, 247, 239])
+            let expected: [UInt8] = dark ? [22, 20, 16] : (light == .tan ? [240, 228, 211] : [253, 247, 239])
             try await capture("actual-sheet-\(name)", session: session, typeSize: .large,
                               expectedSheetRGB: expected, view: themedSheets)
         }

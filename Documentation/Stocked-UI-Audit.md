@@ -56,3 +56,13 @@ opening/dismissing by itself does not prove the sheet geometry.
   Kitchen Toolbox. These layout checks do not replace real-device,
   keyboard, account, or interaction testing.
 - No signed distribution was performed for this batch.
+
+### Tan theme follow-up
+The real-device screenshot showed warm ivory Settings sitting over the old
+saturated Tan Home canvas. Earlier captures showed the same strong canvas in
+Add Widgets, Quick Update, recipe URL import, Toolbox, and Add Item. Keep both
+saved light choices, but use linen for Tan, with a warmer elevated canvas and
+shared values for in-app and system widgets. Use a single neutral icon treatment
+in Settings and always pass the selected canvas to the underlying presentation
+host. Verify Settings over the actual Home view, plus the photographed forms
+and Add Widgets, in Tan, Pastel, and dark mode.

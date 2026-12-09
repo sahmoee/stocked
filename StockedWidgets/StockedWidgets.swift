@@ -120,7 +120,11 @@ private extension Color {
         default: return usesTan ? Color(red: 0.086, green: 0.298, blue: 0.141) : Color(red: 0.337, green: 0.420, blue: 0.290)
         }
     }
-    static var wBg: Color { usesTan ? Color(red: 0.780, green: 0.671, blue: 0.506) : Color(red: 0.992, green: 0.969, blue: 0.937) }
+    static var wBg: Color {
+        let hex = usesTan ? StockedLightCanvas.tan : StockedLightCanvas.pastel
+        return Color(red: Double((hex >> 16) & 0xFF) / 255, green: Double((hex >> 8) & 0xFF) / 255,
+                     blue: Double(hex & 0xFF) / 255)
+    }
     static var wCharcoal: Color { usesTan ? Color(red: 0.176, green: 0.173, blue: 0.165) : Color(red: 0.263, green: 0.224, blue: 0.184) }
 }
 

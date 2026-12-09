@@ -55,34 +55,34 @@ struct SettingsPageView: View {
                 VStack(spacing: 3) {
                     profileCard
                     sectionHeading("MAKE IT YOURS")
-                    accordion(.appearance, icon: "paintpalette.fill", tint: session.accentColor,
+                    accordion(.appearance, icon: "paintpalette.fill", tint: session.themeContrastAccent,
                               title: "Appearance", subtitle: "Theme, app icon & optional text settings") {
                         preferencesContent(.appearance)
                     }
-                    accordion(.interaction, icon: "hand.tap.fill", tint: Color.stockedInfo,
+                    accordion(.interaction, icon: "hand.tap.fill", tint: session.themeContrastAccent,
                               title: "Touch & Feedback", subtitle: "Haptics and interaction") {
                         preferencesContent(.interaction)
                     }
                     sectionHeading("YOUR KITCHEN")
-                    accordion(.cooking, icon: "fork.knife", tint: Color.stockedGreen,
+                    accordion(.cooking, icon: "fork.knife", tint: session.themeContrastAccent,
                               title: "Cooking & Diet", subtitle: "Servings, measurements & dietary profile") {
                         preferencesContent(.cooking)
                     }
-                    accordion(.kitchen, icon: "basket.fill", tint: session.accentColor,
+                    accordion(.kitchen, icon: "basket.fill", tint: session.themeContrastAccent,
                               title: "Shopping & Sources", subtitle: "Your store, recipe sources & grocery defaults") {
                         preferencesContent(.kitchen)
                     }
-                    accordion(.notifications, icon: "bell.fill", tint: session.accentColor,
+                    accordion(.notifications, icon: "bell.fill", tint: session.themeContrastAccent,
                               title: "Notifications", subtitle: "Reminders and the Daily Brief") {
                         notificationsContent
                     }
                     sectionHeading("KEEP IT CONNECTED")
-                    settingsSectionRow(icon: "person.2.fill", tint: Color.stockedInfo,
+                    settingsSectionRow(icon: "person.2.fill", tint: session.themeContrastAccent,
                                        title: "Household",
                                        subtitle: session.householdCode.isEmpty ? "Share your pantry with family" : "Sharing · Code \(session.householdCode)") {
                         activeSheet = .household
                     }
-                    accordion(.aiPrivacy, icon: "lock.shield", tint: Color.stockedInfo,
+                    accordion(.aiPrivacy, icon: "lock.shield", tint: session.themeContrastAccent,
                               title: "AI & Privacy", subtitle: kitchenCloudAI || receiptCloudAI ? "Cloud processing enabled for selected features" : "Cloud processing is off") {
                         Toggle("Cloud AI for kitchen tools", isOn: $kitchenCloudAI).tint(session.accentColor)
                         Text("When you use AI recipe or inventory tools, their text and relevant kitchen details may go to the Stocked service and its AI provider. Leave off to use available on-device tools.")
@@ -98,7 +98,7 @@ struct SettingsPageView: View {
                         dataStorageContent
                     }
                     sectionHeading("HELP & MORE")
-                    accordion(.help, icon: "questionmark.circle.fill", tint: session.accentColor,
+                    accordion(.help, icon: "questionmark.circle.fill", tint: session.themeContrastAccent,
                               title: "Help & Support", subtitle: "Guides and getting unstuck") {
                         helpContent
                     }
@@ -115,7 +115,7 @@ struct SettingsPageView: View {
                     }
 
                     sectionHeading("ACCOUNT")
-                    accordion(.account, icon: "person.crop.circle", tint: Color.stockedGreen,
+                    accordion(.account, icon: "person.crop.circle", tint: session.themeContrastAccent,
                               title: "Account", subtitle: accountSubtitle) {
                         accountContent
                     }
@@ -221,7 +221,7 @@ struct SettingsPageView: View {
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(session.accentColor.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
+            .background(session.themeContrastAccent.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
         }
         .buttonStyle(.plain)
         .accessibilityHint("Edit your profile")
@@ -249,7 +249,7 @@ struct SettingsPageView: View {
                 if !dynamicTypeSize.isAccessibilitySize {
                     Image(systemName: icon).scaledFont(15, weight: .semibold).foregroundStyle(session.themeTextColor)
                         .padding(9).frame(minWidth: 36, minHeight: 36)
-                        .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 9))
+                        .background(tint.opacity(0.10), in: RoundedRectangle(cornerRadius: 9))
                         .accessibilityHidden(true)
                 }
                 VStack(alignment: .leading, spacing: 2) {
@@ -291,7 +291,7 @@ struct SettingsPageView: View {
                     if !dynamicTypeSize.isAccessibilitySize {
                         Image(systemName: icon).scaledFont(15, weight: .semibold).foregroundStyle(session.themeTextColor)
                             .padding(9).frame(minWidth: 36, minHeight: 36)
-                            .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 9))
+                            .background(tint.opacity(0.10), in: RoundedRectangle(cornerRadius: 9))
                             .accessibilityHidden(true)
                     }
                     VStack(alignment: .leading, spacing: 2) {

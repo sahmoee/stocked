@@ -155,7 +155,7 @@ struct StockedPresentationSurface: ViewModifier {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(canvas)
-        .presentationBackground(session.themeBgColor)
+        .presentationBackground(canvas)
         .stockedThemeEnvironment()
     }
 }
