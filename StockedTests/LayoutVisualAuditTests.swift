@@ -115,7 +115,7 @@ final class LayoutVisualAuditTests: XCTestCase {
             try await capture("deduct-ingredients-sheet-\(label)", session: session, typeSize: typeSize,
                               view: AnyView(CookingFlashcardView.IngredientDeductSheet(
                                 ingredients: inventoryFixture.prefix(5).map(\.name),
-                                onConfirmWeighted: { _ in }, onSkip: {}).stockedPresentationSurface()))
+                                onConfirmWeighted: { _, _ in true }, onSkip: {}).stockedPresentationSurface()))
             try await capture("toolbox-\(label)", session: session, typeSize: typeSize,
                               scroll: true, view: AnyView(NavigationStack { KitchenToolboxView() }))
             try await capture("settings-\(label)", session: session, typeSize: typeSize,

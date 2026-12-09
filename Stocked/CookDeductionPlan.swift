@@ -13,6 +13,23 @@ nonisolated enum CookDeductionPlan {
         var unresolvedIngredients: [String] = []
     }
 
+    /// Recheck the exact row the user saw. A replacement, split bin, or
+    /// intervening local/synced write aborts instead of applying part of a batch.
+    static func applying(_ preview: Preview, to inventory: [LocalInventoryItem]) -> [LocalInventoryItem]? {
+        var result = inventory
+        var seen = Set<UUID>()
+        for change in preview.changes {
+            guard seen.insert(change.item.id).inserted,
+                  change.newLevel.isFinite, (0...change.item.level).contains(change.newLevel),
+                  let index = inventory.firstIndex(where: { $0.id == change.item.id }),
+                  inventory[index] == change.item,
+                  !inventory[(index + 1)...].contains(where: { $0.id == change.item.id })
+            else { return nil }
+            result[index].level = change.newLevel
+        }
+        return result
+    }
+
     static func preview(
         selected: [(name: String, portion: Double)],
         inventory: [LocalInventoryItem],

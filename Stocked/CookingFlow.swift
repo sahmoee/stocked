@@ -1603,6 +1603,9 @@ struct CookingFlashcardView: View {
         @State private var selectedPhoto: PhotosPickerItem?
         @State private var platePhoto:    Data?
         @State private var didDeduct        = false
+        @State private var pantryChangeCount = 0
+        @State private var cookToken: UUID?
+        @State private var capturedCookToken = false
         @State private var showDeductSheet  = false
         @State private var showCamera       = false   // #FB — camera actually opens the camera now
 
@@ -1685,7 +1688,9 @@ struct CookingFlashcardView: View {
                     VStack(spacing: 14) {
                         Text("You're all done!")
                             .scaledFont(22, weight: .semibold, design: .serif).foregroundStyle(Color.stockedWhite)
-                        Text("Ingredients deducted from your inventory.")
+                        Text(!didDeduct ? "Review pantry changes before finishing."
+                             : pantryChangeCount == 0 ? "No pantry changes were made."
+                             : pantryChangeCount == 1 ? "Updated 1 pantry item." : "Updated \(pantryChangeCount) pantry items.")
                             .scaledFont(14).foregroundStyle(Color.stockedWhite.opacity(0.75)).multilineTextAlignment(.center).padding(.horizontal, 20)
                         Button { advance = true } label: {
                             Text("Rate & Finish")
@@ -1702,26 +1707,33 @@ struct CookingFlashcardView: View {
                 advance = false   // collapse cook flow on iPad
             }
             .onAppear {
+                if !capturedCookToken {
+                    cookToken = ActiveCookSessionStore.shared.current?.completionToken
+                    capturedCookToken = true
+                }
                 if !didDeduct { showDeductSheet = true }
             }
             .stockedSheet(isPresented: $showDeductSheet) {
                 IngredientDeductSheet(
                     ingredients: ingredients,
-                    onConfirmWeighted: { weighted in
-                        // RL-001 — idempotent completion: the session's token is
-                        // consumed exactly once (and survives relaunch), so
-                        // repeated Finish taps, resume-after-complete, or a
-                        // zombie plating screen can never deduct twice.
-                        if ActiveCookSessionStore.shared.completeCurrentSession() {
-                            session.guestStore.deductIngredients(weighted: weighted)
+                    onConfirmWeighted: { weighted, reviewed in
+                        let active = ActiveCookSessionStore.shared
+                        guard capturedCookToken, active.current?.completionToken == cookToken,
+                              reviewed == session.guestStore.cookDeductionPreview(weighted),
+                              !reviewed.changes.isEmpty, HouseholdSync.shared.myCanEdit,
+                              HouseholdSync.shared.authorize(.inventoryEdit) else { return false }
+                        if !didDeduct && active.completeCurrentSession() {
+                            pantryChangeCount = session.guestStore.applyCookDeduction(reviewed)
                         }
                         didDeduct = true
+                        return true
                     },
-                    onSkip:    {
-                        // Skipping the deduction still ENDS the session — it must
-                        // never reappear as resumable. The deduction token stays
-                        // unconsumed only because nothing was deducted.
-                        ActiveCookSessionStore.shared.markCurrentCompleted()
+                    onSkip: {
+                        let active = ActiveCookSessionStore.shared
+                        if capturedCookToken && active.current?.completionToken == cookToken {
+                            // Skip is terminal for deductions, but not for the meal-history ledger.
+                            _ = active.completeCurrentSession()
+                        }
                         didDeduct = true
                     }
                 ).environment(session)
@@ -1741,12 +1753,19 @@ struct CookingFlashcardView: View {
         @Environment(\.dismiss) var dismiss
         @Environment(\.stockedMotion) private var motion
         let ingredients: [String]
-        let onConfirmWeighted: ([(name: String, portion: Double)]) -> Void
+        let onConfirmWeighted: ([(name: String, portion: Double)], CookDeductionPlan.Preview) -> Bool
         let onSkip:    () -> Void
         @State private var portions: [Double]   // 0 = none, 0.5 = half, 1 = all
+        @State private var needsReview = false
+
+        private var weighted: [(name: String, portion: Double)] {
+            ingredients.indices.compactMap { i in
+                portions[i] > 0 ? (ingredients[i], portions[i]) : nil
+            }
+        }
 
         init(ingredients: [String],
-             onConfirmWeighted: @escaping ([(name: String, portion: Double)]) -> Void,
+             onConfirmWeighted: @escaping ([(name: String, portion: Double)], CookDeductionPlan.Preview) -> Bool,
              onSkip: @escaping () -> Void) {
             self.ingredients       = ingredients
             self.onConfirmWeighted = onConfirmWeighted
@@ -1759,7 +1778,9 @@ struct CookingFlashcardView: View {
         }
 
         var body: some View {
-            NavigationStack {
+            let selected = weighted
+            let preview = session.guestStore.cookDeductionPreview(selected)
+            return NavigationStack {
                 ZStack {
                     session.themeBgColor.ignoresSafeArea()
                     VStack(alignment: .leading, spacing: 0) {
@@ -1767,7 +1788,7 @@ struct CookingFlashcardView: View {
                             .scaledFont(18, weight: .bold, design: .serif)
                             .foregroundStyle(session.themeTextColor)
                             .padding(.horizontal, 24).padding(.top, 20).padding(.bottom, 6)
-                        Text("Tap the amount to adjust how much gets deducted — All, Half, or None.")
+                        Text("Choose All, Half, or None. Review the estimated pantry changes before applying.")
                             .scaledFont(13).foregroundStyle(session.themeTextColor.opacity(0.7))
                             .padding(.horizontal, 24).padding(.bottom, 16)
 
@@ -1817,14 +1838,30 @@ struct CookingFlashcardView: View {
                             .background(session.isDarkMode ? Color.darkSurface : Color.stockedWhite.opacity(0.4))
                             .clipShape(RoundedRectangle(cornerRadius: 14))
                             .padding(.horizontal, 20)
+                            VStack(alignment: .leading, spacing: 6) {
+                                ForEach(preview.changes, id: \.item.id) { change in
+                                    let before = Int((change.item.level * 100).rounded())
+                                    let after = Int((change.newLevel * 100).rounded())
+                                    Text("\(change.item.name): \(before)% → \(after)%")
+                                }
+                                if !preview.unresolvedIngredients.isEmpty {
+                                    Text("Not changed: \(preview.unresolvedIngredients.joined(separator: ", ")).")
+                                }
+                            }
+                            .font(.stocked(.footnote))
+                            .foregroundStyle(session.themeSecondaryText)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 24)
                         }
 
                         VStack(spacing: 10) {
+                            if needsReview {
+                                Text("The pantry or cooking session changed, or you can’t edit it. Nothing was deducted.")
+                                    .font(.stocked(.footnote)).foregroundStyle(session.themeSecondaryText)
+                            }
                             Button {
-                                let weighted = ingredients.indices.compactMap { i -> (name: String, portion: Double)? in
-                                    portions[i] > 0 ? (ingredients[i], portions[i]) : nil
-                                }
-                                onConfirmWeighted(weighted); dismiss()
+                                if onConfirmWeighted(selected, preview) { dismiss() }
+                                else { needsReview = true }
                             } label: {
                                 Text("Deduct from Pantry")
                                     .scaledFont(16, weight: .semibold, design: .serif)
@@ -1832,6 +1869,7 @@ struct CookingFlashcardView: View {
                                     .frame(maxWidth: .infinity).padding(.vertical, 16)
                                     .background(Color.stockedGold).clipShape(RoundedRectangle(cornerRadius: StockedUI.cornerRadiusXL))
                             }.buttonStyle(.plain)
+                                .disabled(preview.changes.isEmpty || !HouseholdSync.shared.can(.inventoryEdit))
 
                             Button { onSkip(); dismiss() } label: {
                                 Text("Skip — don't deduct")
