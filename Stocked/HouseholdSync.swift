@@ -1398,10 +1398,15 @@ final class HouseholdSync {
         for attempt in 0...repairDelays.count {
           do {
             try Task.checkCancellation()
-            let (data, response) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await HouseholdPostHTTP.session.data(for: request)
             try Task.checkCancellation()
             guard let http = response as? HTTPURLResponse else {
                 lastPostFailure = .malformedResponse("Household sync returned no HTTP response.")
+                return nil
+            }
+            if (300..<400).contains(http.statusCode) {
+                guard scopeEpoch == epoch else { return nil }
+                lastPostFailure = .httpStatus(http.statusCode, "Household sync refused a redirect. Local changes remain queued.")
                 return nil
             }
             let responseBox = await Task.detached(priority: .utility) { () -> HouseholdJSONBox? in
@@ -2239,6 +2244,17 @@ extension HouseholdSync {
             out[name] = max(0, (now - ts) / 1000)
         }
         return out
+    }
+}
+
+/// Requests carry the device membership credential and a household snapshot.
+/// The server's canonical POST routes do not redirect, even on the same origin.
+nonisolated private final class HouseholdPostHTTP: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    static let session = URLSession(configuration: .default, delegate: HouseholdPostHTTP(), delegateQueue: nil)
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        completionHandler(nil)
     }
 }
 
