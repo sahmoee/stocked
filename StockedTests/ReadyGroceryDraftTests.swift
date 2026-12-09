@@ -1,6 +1,7 @@
 import XCTest
 @testable import Stocked
 
+@MainActor
 final class ReadyGroceryDraftTests: XCTestCase {
     func testDraftUsesExactShortageAndDoesNotModifyExistingListChoices() {
         let lines: [(ingredient: RecipeIngredient, line: FinderQuantityPool.Line)] = [

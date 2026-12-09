@@ -467,6 +467,7 @@ nonisolated struct ReadyGroceryItem: Equatable, Sendable {
         return count == 1 ? name : "\(count) × \(name)"
     }
 
+    @MainActor
     static func draft(lines: [(ingredient: RecipeIngredient, line: FinderQuantityPool.Line)],
                       resolutions: [IngredientResolution], listed: [String]) -> [ReadyGroceryItem] {
         var out: [ReadyGroceryItem] = []
