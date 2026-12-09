@@ -156,7 +156,10 @@ import WatchConnectivity
     init() {
         if let restored = try? KitchenWatchDisk.load(State.self, name: "watch-timer"),
            restored.duration.isFinite, (1...86400).contains(restored.duration), restored.paused.isFinite,
-           restored.deadline?.timeIntervalSince1970.isFinite != false { state = restored }
+           restored.deadline?.timeIntervalSince1970.isFinite != false {
+            state = restored
+            scheduleAlert(for: restored, restoring: true)
+        }
     }
     var remaining: Double { max(0, min(86400, state.deadline?.timeIntervalSinceNow ?? state.paused)) }
     var running: Bool { state.deadline != nil && remaining > 0 }
@@ -177,24 +180,49 @@ import WatchConnectivity
         UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [old])
         state = next
         notice = nil
-        guard let deadline = next.deadline else { return }
+        scheduleAlert(for: next, restoring: false)
+    }
+
+    private func isCurrent(_ timer: State, deadline: Date) -> Bool {
+        state.id == timer.id && state.deadline == deadline
+    }
+
+    private func scheduleAlert(for next: State, restoring: Bool) {
+        guard let deadline = next.deadline, deadline > Date() else { return }
+        let id = "stocked.watch.timer." + next.id.uuidString
         request = Task { [weak self] in
-            let allowed = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])) ?? false
-            guard !Task.isCancelled, let self, self.state.id == next.id else { return }
-            guard allowed else { self.notice = "Timer is running. Enable notifications in Watch settings for an alert while the app is closed."; return }
+            let center = UNUserNotificationCenter.current()
+            let allowed: Bool
+            if restoring {
+                // Persistence happens before scheduling. If the process stopped in
+                // between, repair the missing alert without a launch-time prompt.
+                let pending = await center.pendingNotificationRequests()
+                guard !Task.isCancelled, self?.isCurrent(next, deadline: deadline) == true,
+                      !pending.contains(where: { $0.identifier == id }) else { return }
+                let settings = await center.notificationSettings()
+                allowed = settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional
+            } else {
+                allowed = (try? await center.requestAuthorization(options: [.alert, .sound])) ?? false
+            }
+            guard !Task.isCancelled, let self, self.isCurrent(next, deadline: deadline) else { return }
             let seconds = deadline.timeIntervalSinceNow
             guard seconds > 0 else { return }
+            guard allowed else {
+                self.notice = "Timer is running. Enable notifications in Watch settings for an alert while the app is closed."
+                return
+            }
             let content = UNMutableNotificationContent(); content.title = next.title; content.body = "Your Stocked timer is finished."; content.sound = .default
-            let id = "stocked.watch.timer." + next.id.uuidString
-            do { try await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: content, trigger: UNTimeIntervalNotificationTrigger(timeInterval: max(1,seconds), repeats: false))) }
+            do { try await center.add(UNNotificationRequest(identifier: id, content: content, trigger: UNTimeIntervalNotificationTrigger(timeInterval: max(1,seconds), repeats: false))) }
             catch {
                 // A cancelled request can finish late after a pause, reset or replacement.
                 // Its failure should not describe the new timer's alert status.
-                if !Task.isCancelled, self.state.id == next.id, self.state.deadline == deadline {
+                if !Task.isCancelled, self.isCurrent(next, deadline: deadline) {
                     self.notice = "Timer is running, but its background alert could not be scheduled."
                 }
             }
-            if Task.isCancelled || self.state.id != next.id { UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [id]) }
+            if Task.isCancelled || !self.isCurrent(next, deadline: deadline) {
+                center.removePendingNotificationRequests(withIdentifiers: [id])
+            }
         }
     }
 }
