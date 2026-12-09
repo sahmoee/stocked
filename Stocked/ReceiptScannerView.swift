@@ -19,6 +19,8 @@ nonisolated struct ReceiptLineItem: Identifiable, Sendable {
     var quantity: Int     = 1        // parsed from "2LB", "3CT", "4 PACK"
     var confidence: Int   = 100      // 0–100 based on ReceiptDatabase scanCount
     var brand:    String? = nil      // store brand kept separate from the food name
+    var sizeAmount: Double? = nil
+    var sizeUnit: String? = nil
     var unitPrice: Double? = nil     // #1 price per unit, from the receipt
     var totalPrice: Double? = nil    // #1 line total, from the receipt
 
@@ -29,6 +31,71 @@ nonisolated struct ReceiptLineItem: Identifiable, Sendable {
     /// Which grouped-review section this line belongs in. Non-food lines the parser kept for
     /// transparency are .ignored; everything else follows its badge (Confident / Needs review).
     var reviewGroup: ReviewGroup { isFood ? badge.reviewGroup : .ignored }
+}
+
+/// Receipt lines describe purchases, not just catalog names. Prefer keeping
+/// uncertain or priced lines visible over silently combining them.
+nonisolated enum ReceiptLineReviewPolicy {
+    private struct UnpricedVariant: Hashable {
+        let raw: String
+        let name: String
+        let brand: String
+        let size: Double
+        let unit: String
+
+        init?(_ line: ReceiptLineItem) {
+            let raw = line.rawText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let name = line.resolved.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let brand = line.brand?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+            let unit = line.sizeUnit?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+            guard !raw.isEmpty, !name.isEmpty, !brand.isEmpty, !unit.isEmpty,
+                  let size = line.sizeAmount, size.isFinite, size > 0,
+                  line.unitPrice == nil, line.totalPrice == nil else { return nil }
+            self.raw = raw
+            self.name = name
+            self.brand = brand
+            self.size = size
+            self.unit = unit
+        }
+    }
+
+    static func consolidate(_ items: [ReceiptLineItem]) -> [ReceiptLineItem] {
+        var positions: [UnpricedVariant: Int] = [:]
+        var results: [ReceiptLineItem] = []
+        for item in items {
+            if let key = UnpricedVariant(item) {
+                if let position = positions[key] {
+                    let (quantity, overflow) = max(1, results[position].quantity)
+                        .addingReportingOverflow(max(1, item.quantity))
+                    results[position].quantity = overflow ? Int.max : quantity
+                    continue
+                }
+                positions[key] = results.count
+            }
+            results.append(item)
+        }
+        return results
+    }
+
+    static func retryEvidence(_ line: ReceiptLineItem) -> String {
+        let raw = FoodNameMatcher.normalized(line.rawText)
+        return raw.isEmpty ? FoodNameMatcher.normalized(line.resolved) : raw
+    }
+
+    static func mergeRetry(reviewed: [ReceiptLineItem], recovered: [ReceiptLineItem],
+                           excluding: Set<String>) -> [ReceiptLineItem] {
+        let priorEvidence = Set(reviewed.map(retryEvidence)).union(excluding)
+        return reviewed + recovered.filter {
+            let key = retryEvidence($0)
+            return !key.isEmpty && !priorEvidence.contains(key)
+        }
+    }
+
+    static func appendPage(reviewed: [ReceiptLineItem], parsed: [ReceiptLineItem]) -> [ReceiptLineItem] {
+        // A new page may show a separate purchase with exactly the same label.
+        // Never assume an overlap based solely on OCR or enrichment fields.
+        reviewed + parsed
+    }
 }
 
 // MARK: - Receipt Archive Entry
@@ -447,7 +514,7 @@ struct ReceiptScannerView: View {
                                 HapticManager.select()
                             }
                             Button(role: .destructive) {
-                                receiptRetryExclusions.formUnion(lineItems.filter { !$0.isChecked }.map(receiptRetryKey))
+                                receiptRetryExclusions.formUnion(lineItems.filter { !$0.isChecked }.map(ReceiptLineReviewPolicy.retryEvidence))
                                 withAnimation { lineItems.removeAll { !$0.isChecked } }
                                 HapticManager.warning()
                             } label: { Text("Remove unchecked items") }
@@ -712,6 +779,11 @@ private struct ReviewRowView: View {
                         .scaledFont(11)
                         .foregroundStyle(session.themeSecondaryText)
                 }
+                if let size = item.sizeAmount, let unit = item.sizeUnit {
+                    Text("\(size.formatted()) \(unit)")
+                        .scaledFont(11)
+                        .foregroundStyle(session.themeSecondaryText)
+                }
                 if let price = item.totalPrice ?? item.unitPrice {
                     Text(price, format: .currency(code: "USD"))
                         .scaledFont(11, weight: .semibold)
@@ -954,6 +1026,7 @@ extension ReceiptScannerView {
         let candidates = toAdd.map { item in
             PurchaseImportCandidate(id: item.id, name: item.resolved,
                                     quantity: max(1, item.quantity),
+                                    sizeAmount: item.sizeAmount, sizeUnit: item.sizeUnit,
                                     store: storeForImport, source: .receipt)
         }
         let flags = PurchaseDedupEngine.evaluate(candidates: candidates,
@@ -1009,6 +1082,8 @@ extension ReceiptScannerView {
             )
             inv.expirationDate   = item.suggestedExpiry
             inv.brand            = item.brand                       // brand
+            inv.sizeAmount       = item.sizeAmount
+            inv.sizeUnit         = item.sizeUnit
             inv.price            = item.totalPrice ?? item.unitPrice // #1 price
             inv.purchaseDate     = detectedDate ?? Date()           // #5 date
             inv.storePurchasedAt = detectedStore.isEmpty ? nil : detectedStore // #5 store
@@ -1065,6 +1140,7 @@ extension ReceiptScannerView {
             importRecords.append(PurchaseImportRecord(
                 normalizedName: PurchaseDedupEngine.normalizedName(item.resolved),
                 displayName: item.resolved, quantity: max(1, item.quantity),
+                sizeAmount: item.sizeAmount, sizeUnit: item.sizeUnit,
                 store: storeForImport, source: .receipt,
                 transactionKey: pendingTransactionKey, importedAt: Date()))
             // RL-010 — teach the learned store map: this product comes from this store.
@@ -1339,23 +1415,14 @@ extension ReceiptScannerView {
 
     /// Every parse path (photo, OCR text, offline fallback) lands here, so a second
     /// page of a long receipt is appended to the reviewed list instead of replacing it.
-    nonisolated private func receiptRetryKey(_ line: ReceiptLineItem) -> String {
-        let raw = FoodNameMatcher.normalized(line.rawText)
-        return raw.isEmpty ? FoodNameMatcher.normalized(line.resolved) : raw
-    }
-
     private func setParsed(_ items: [ReceiptLineItem], preservingReviewedRows: Bool = false) {
         if preservingReviewedRows {
-            lineItems = ReceiptReviewRetry.merging(reviewed: lineItems, recovered: items,
-                                                   excluding: receiptRetryExclusions, key: receiptRetryKey)
+            lineItems = ReceiptLineReviewPolicy.mergeRetry(reviewed: lineItems, recovered: items,
+                                                           excluding: receiptRetryExclusions)
             return
         }
         guard isAddingAnotherPage else { lineItems = items; return }
-        var combined = lineItems
-        for it in items where !combined.contains(where: { $0.resolved.lowercased() == it.resolved.lowercased() }) {
-            combined.append(it)
-        }
-        lineItems = combined
+        lineItems = ReceiptLineReviewPolicy.appendPage(reviewed: lineItems, parsed: items)
         isAddingAnotherPage = false
     }
 
@@ -1410,15 +1477,16 @@ extension ReceiptScannerView {
             let confidence = Int(AICorrectionStore.shared.adjustedConfidence(
                 kind: .itemName, original: raw, predicted: normalized.resolved, base: baseConfidence
             ) * 100)
+            let parsedBrand = (object["brand"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let brand = parsedBrand.flatMap { $0.isEmpty ? nil : $0 } ?? normalized.brand
             return ReceiptLineItem(rawText: raw, resolved: normalized.resolved, isFood: true,
                                    zone: decision.zone.rawValue, suggestedExpiry: expiry,
                                    quantity: max(1, quantity), confidence: confidence,
-                                   brand: (object["brand"] as? String) ?? normalized.brand,
+                                   brand: brand,
+                                   sizeAmount: normalized.sizeAmount, sizeUnit: normalized.sizeUnit,
                                    unitPrice: unitPrice, totalPrice: totalPrice)
         }
-        return ReceiptProcessingService.consolidate(parsed, key: \.resolved, quantity: \.quantity) { item, total in
-            var copy = item; copy.quantity = total; return copy
-        }
+        return ReceiptLineReviewPolicy.consolidate(parsed)
     }
 
     private func fallbackParse(_ text: String) -> [ReceiptLineItem] {
@@ -1449,7 +1517,8 @@ extension ReceiptScannerView {
                 return ReceiptLineItem(rawText: raw, resolved: resolved, isFood: true,
                                        zone: zone.rawValue, suggestedExpiry: expiry,
                                        quantity: normalized?.quantity ?? 1,
-                                       brand: normalized?.brand)
+                                       brand: normalized?.brand,
+                                       sizeAmount: normalized?.sizeAmount, sizeUnit: normalized?.sizeUnit)
             }
     }
 }
