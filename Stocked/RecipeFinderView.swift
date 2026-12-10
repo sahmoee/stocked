@@ -198,7 +198,6 @@ struct RecipeFinderView: View {
   @State private var showSort = false
   @State private var sortAfterFilters = false
   @State private var draftSort = FinderSort.bestMatch
-  @State private var selected: FinderHit?
   @State private var preview: FinderHit?
   @State private var cuisineQuery = ""
   @FocusState private var searchFocused: Bool
@@ -272,9 +271,6 @@ struct RecipeFinderView: View {
       }
     } message: {
       Text("This will remove everything you’ve selected.")
-    }
-    .navigationDestination(item: $selected) { hit in
-      UserRecipeDetailView(recipe: hit.recipe, knownTotalTime: hit.databaseEntry?.totalTime)
     }
     .onAppear {
       // Download lifecycle is independent of each filter/search pass. Its completion
@@ -554,11 +550,13 @@ struct RecipeFinderView: View {
       } else {
         StockedEqualHeightGrid(items: model.hits, columns: cardColumnCount, spacing: 14) { hit in
             Button {
-              if hit.databaseEntry != nil { preview = hit } else { selected = hit }
+              preview = hit
               AppAnalytics.shared.log(.finderRecipeOpened)
             } label: {
               card(hit)
-            }.buttonStyle(.plain)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("stocked.finder.recipe.\(hit.id)")
         }
         if model.loadingMore {
           ProgressView("Loading more recipes")
@@ -570,55 +568,65 @@ struct RecipeFinderView: View {
     }
   }
   private func card(_ hit: FinderHit) -> some View {
-    VStack(alignment: .leading, spacing: 0) {
-      ZStack(alignment: .topTrailing) {
-        CachedAsyncImage(
-          url: hit.recipe.imageURL ?? "", imageData: hit.recipe.imageData,
-          height: RecipeCardStyle.imageHeight, resolveName: hit.recipe.title,
-          resolveCategory: hit.recipe.cuisine)
-        if let tag = FinderWebPolicy.cardTag(hit.record, filters: model.flow.filters) {
-          Text(tag).font(.stocked(.caption).weight(.semibold)).padding(8)
-            .background(surface, in: RoundedRectangle(cornerRadius: 10)).padding(8)
+    let summary = FinderCardSummary(hit)
+    let shape = RoundedRectangle(cornerRadius: 18)
+    return VStack(alignment: .leading, spacing: 0) {
+      GeometryReader { geometry in
+        ZStack(alignment: .topTrailing) {
+          CachedAsyncImage(
+            url: hit.recipe.imageURL ?? "", imageData: hit.recipe.imageData,
+            height: RecipeCardStyle.imageHeight, resolveName: hit.recipe.title,
+            resolveCategory: hit.recipe.cuisine)
+            .frame(width: geometry.size.width, height: geometry.size.height)
+            .clipped()
+          if let tag = FinderWebPolicy.cardTag(hit.record, filters: model.flow.filters) {
+            Text(tag).font(.stocked(.caption).weight(.semibold)).padding(8)
+              .background(surface, in: RoundedRectangle(cornerRadius: 10)).padding(8)
+          }
         }
+        .frame(width: geometry.size.width, height: geometry.size.height)
+        .clipped()
+        // A scaled-to-fill photo may draw larger than its proposed cell. It
+        // never owns a tap, nor may its retry control sit inside the card button.
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
       }
-      VStack(alignment: .leading, spacing: 6) {
-        Text(hit.recipe.title.recipeDisplayTitle).font(
-          .stockedSerif(RecipeCardStyle.titleSize, weight: .bold, relativeTo: .headline)
-        ).fixedSize(horizontal: false, vertical: true)
-        if let source = hit.recipe.sourceName, !source.isEmpty {
-          Text(source).foregroundStyle(session.themeSecondaryText)
-        }
-        if let rating = hit.record.rating {
-          Label(String(format: "%.1f", rating), systemImage: "star.fill").foregroundStyle(
-            session.themeContrastAccent)
-          if let count = hit.record.ratingCount {
-            Text("\(count) \(hit.publisherRatingCount == nil ? "household" : "publisher") ratings")
-          }
-        }
-        if !hit.recipe.cuisine.isEmpty { Text(hit.recipe.cuisine) }
-        if let time = hit.record.totalMinutes { Label("\(time) min", systemImage: "clock") }
-        if hit.recipe.isFavorited { Label("Saved", systemImage: "heart.fill") }
-        if hit.record.required > 0 {
-          Text("Enough on hand for \(hit.record.confirmedHave) of \(hit.record.required) ingredients")
-          if hit.record.missing > 0 {
-            Text(hit.record.missing == 1 ? "1 ingredient short" : "\(hit.record.missing) ingredients short")
-          }
-          if hit.record.uncertain > 0 {
-            Text(hit.record.uncertain == 1 ? "Check 1 quantity" : "Check \(hit.record.uncertain) quantities")
-          }
-        }
-      }.font(.stocked(.caption)).padding(RecipeCardStyle.padding).frame(
-        maxWidth: .infinity, alignment: .leading)
-    }.frame(maxHeight: .infinity, alignment: .top)
-    .background(surface, in: RoundedRectangle(cornerRadius: 18)).clipShape(
-      RoundedRectangle(cornerRadius: 18)
-    )
-    .overlay(
-      RoundedRectangle(cornerRadius: 18).strokeBorder(session.themeSecondaryText.opacity(0.2))
-    )
-    .accessibilityElement(children: .combine).accessibilityHint(
-      hit.databaseEntry == nil
-        ? "Open saved recipe" : "Preview recipe and choose view original or import")
+      .frame(height: RecipeCardStyle.imageHeight)
+      VStack(alignment: .leading, spacing: 5) {
+        finderCardTitle(hit.recipe.title.recipeDisplayTitle)
+        Text(summary.source).foregroundStyle(session.themeSecondaryText)
+          .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+        Label(summary.totalTime, systemImage: "clock")
+        Label(summary.rating, systemImage: "star")
+          .accessibilityLabel([summary.rating, summary.ratingCount].compactMap { $0 }.joined(separator: ", "))
+        Label(summary.kitchenMatch, systemImage: "checklist")
+          .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+      }
+      .font(.stocked(.caption))
+      .padding(RecipeCardStyle.padding)
+      .frame(maxWidth: .infinity, alignment: .leading)
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    .background(surface, in: shape)
+    .clipShape(shape)
+    .overlay { shape.strokeBorder(session.themeSecondaryText.opacity(0.2)).allowsHitTesting(false) }
+    .overlay(alignment: .bottomTrailing) {
+      if hit.recipe.isFavorited {
+        Image(systemName: "heart.fill")
+          .font(.stocked(.caption2)).foregroundStyle(session.themeContrastAccent)
+          .padding(7).allowsHitTesting(false).accessibilityHidden(true)
+      }
+    }
+    .contentShape(.interaction, shape)
+    .accessibilityElement(children: .combine)
+    .accessibilityHint(hit.recipe.isFavorited ? "Saved. Open this recipe" : "Open this recipe")
+  }
+
+  @ViewBuilder private func finderCardTitle(_ title: String) -> some View {
+    let label = Text(title)
+      .font(.stockedSerif(RecipeCardStyle.titleSize, weight: .bold, relativeTo: .headline))
+    if typeSize.isAccessibilitySize { label }
+    else { label.lineLimit(2, reservesSpace: true) }
   }
 
   private var sourceNotice: some View {

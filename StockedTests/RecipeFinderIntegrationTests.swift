@@ -154,6 +154,34 @@ final class RecipeFinderIntegrationTests: XCTestCase {
         XCTAssertEqual(record.totalMinutes, 30); XCTAssertEqual(record.rating, 3); XCTAssertEqual(record.ratingCount, 1)
         XCTAssertEqual(record.cookCount, 1); XCTAssertNotNil(record.lastCooked)
     }
+    func testFinderHistoryDoesNotLeakBetweenSameTitlePublishers() {
+        var first = UserRecipe(title: "Tomato Soup")
+        first.sourceURL = "https://one.example/tomato-soup"
+        var second = UserRecipe(title: first.title)
+        second.sourceURL = "https://two.example/tomato-soup"
+        let entry = RecipeDatabaseEntry(id: second.id, title: second.title, description: "",
+            sourceURL: second.sourceURL ?? "", sourceName: "Publisher Two", prepTime: "",
+            cookTime: "", totalTime: "", servings: "2", category: "Soup", cuisine: "",
+            tags: [], ingredients: ["tomatoes"], steps: ["Simmer."],
+            imageURL: "https://two.example/soup.jpg", rating: 4.5)
+        var meal = LocalPastMeal(title: first.title, date: "2026-12-10T01:00:00Z", recipeId: first.id)
+        meal.rating = 2
+        let b = FinderData.record(second, entry: entry, history: [meal], inventory: [], filters: FinderFilters())
+        XCTAssertEqual(b.rating, 4.5)
+        XCTAssertEqual(b.cookCount, 0)
+        XCTAssertNil(b.lastCooked)
+
+        first.title = "Smoky Tomato Soup"
+        let legacy = LocalPastMeal(title: first.title, date: "2026-12-10T02:00:00Z")
+        let index = FinderMealHistoryIndex([meal, legacy])
+        XCTAssertTrue(index.meals(for: second).isEmpty)
+        let a = FinderData.record(first, entry: nil, history: index.meals(for: first),
+                                  inventory: [], filters: FinderFilters())
+        XCTAssertEqual(a.rating, 2)
+        XCTAssertEqual(a.ratingCount, 1)
+        XCTAssertEqual(a.cookCount, 2)
+        XCTAssertNotNil(a.lastCooked)
+    }
     func testAllSevenCategoriesAndStableSelectionLabels() {
         XCTAssertEqual(FinderCategory.allCases.count, 7)
         for category in FinderCategory.allCases {
@@ -176,5 +204,34 @@ final class RecipeFinderIntegrationTests: XCTestCase {
         XCTAssertEqual(recipe.imageURL, entry.imageURL)
         XCTAssertEqual(recipe.ingredients.first?.quantity, 500)
         XCTAssertFalse(recipe.ingredients.first?.amount.isEmpty ?? true)
+    }
+
+    func testFinderCardMakesMissingSourceTimeRatingAndPantryClear() {
+        let recipe = UserRecipe(title: "Fried Chicken")
+        let record = FinderRecord(id: recipe.id.uuidString, title: recipe.title, searchText: "chicken")
+        let summary = FinderCardSummary(FinderHit(record: record, recipe: recipe, databaseEntry: nil))
+        XCTAssertEqual(summary.source, "My Collection")
+        XCTAssertEqual(summary.totalTime, "Time not listed")
+        XCTAssertEqual(summary.rating, "Not rated")
+        XCTAssertEqual(summary.kitchenMatch, "Match not checked")
+        XCTAssertNil(summary.ratingCount)
+    }
+
+    func testFinderCardKeepsSourceFactsAndExistingKitchenEvidence() {
+        var recipe = UserRecipe(title: "Scrambled Eggs")
+        recipe.sourceName = "  USDA\n Food and Nutrition  "
+        var record = FinderRecord(id: recipe.id.uuidString, title: recipe.title, searchText: "eggs")
+        record.totalMinutes = 15
+        record.rating = 4.8
+        record.ratingCount = 12
+        record.required = 4
+        record.have = 3
+        record.uncertain = 1
+        let summary = FinderCardSummary(FinderHit(record: record, recipe: recipe, databaseEntry: nil, publisherRatingCount: 12))
+        XCTAssertEqual(summary.source, "USDA Food and Nutrition")
+        XCTAssertEqual(summary.totalTime, "15 min")
+        XCTAssertEqual(summary.rating, "4.8")
+        XCTAssertEqual(summary.ratingCount, "12 publisher ratings")
+        XCTAssertEqual(summary.kitchenMatch, "2/4 on hand · 1 short · 1 to check")
     }
 }

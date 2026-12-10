@@ -8,6 +8,62 @@ nonisolated struct FinderHit: Identifiable, Sendable {
   var id: String { record.id }
 }
 
+/// Cards show the same metadata roles regardless of where a recipe was found.
+nonisolated struct FinderCardSummary {
+  let source: String
+  let totalTime: String
+  let rating: String
+  let kitchenMatch: String
+  let ratingCount: String?
+
+  init(_ hit: FinderHit) {
+    let credit = hit.recipe.sourceName?.split(whereSeparator: \.isWhitespace).joined(separator: " ") ?? ""
+    if !credit.isEmpty {
+      source = credit
+    } else if let url = RecipeBrowserPolicy.url(hit.recipe.attributedSourceURL ?? "") {
+      source = RecipeBrowserPolicy.hostLabel(url)
+    } else {
+      source = hit.databaseEntry == nil ? "My Collection" : "Shared Catalogue"
+    }
+    totalTime = hit.record.totalMinutes.map { "\($0) min" } ?? "Time not listed"
+    rating = hit.record.rating.map { String(format: "%.1f", $0) } ?? "Not rated"
+    if let count = hit.record.ratingCount, count > 0, hit.record.rating != nil {
+      ratingCount = "\(count) \(hit.publisherRatingCount == nil ? "household" : "publisher") ratings"
+    } else {
+      ratingCount = nil
+    }
+    if hit.record.required > 0 {
+      var components = ["\(hit.record.confirmedHave)/\(hit.record.required) on hand"]
+      if hit.record.missing > 0 { components.append("\(hit.record.missing) short") }
+      if hit.record.uncertain > 0 { components.append("\(hit.record.uncertain) to check") }
+      kitchenMatch = components.joined(separator: " · ")
+    } else {
+      kitchenMatch = "Match not checked"
+    }
+  }
+}
+
+/// An explicit recipe ID is authoritative, even if a recipe has been renamed.
+nonisolated struct FinderMealHistoryIndex {
+  private var byID: [UUID: [LocalPastMeal]] = [:]
+  private var legacyByTitle: [String: [LocalPastMeal]] = [:]
+
+  init(_ history: [LocalPastMeal]) {
+    for meal in history {
+      if let id = meal.recipeId {
+        byID[id, default: []].append(meal)
+      } else {
+        legacyByTitle[FinderQuery.normalize(meal.title), default: []].append(meal)
+      }
+    }
+  }
+
+  func meals(for recipe: UserRecipe) -> [LocalPastMeal] {
+    byID[recipe.id, default: []]
+      + legacyByTitle[FinderQuery.normalize(recipe.title), default: []]
+  }
+}
+
 nonisolated enum FinderData {
   // Only a complete explicit total, or BOTH prep and cook durations, can establish total time.
   static func minutes(_ value: String) -> Int? {
@@ -70,7 +126,10 @@ nonisolated enum FinderData {
     r.addedAt = entry == nil ? recipe.dateCreated : nil
     r.cookCount = recipe.cookCount
     r.lastCooked = recipe.lastCooked
-    let meals = history.filter { $0.recipeId == recipe.id || norm($0.title) == norm(recipe.title) }
+    let meals = history.filter { meal in
+      if let id = meal.recipeId { return id == recipe.id }
+      return norm(meal.title) == r.sortTitle
+    }
     r.cookCount = max(r.cookCount, meals.count)
     let ratings = meals.map(\.rating).filter { (1...5).contains($0) }
     r.rating = entry?.rating
@@ -216,6 +275,7 @@ enum FinderService {
     var hits: [FinderHit] = []
     var seen = Set<String>()
     let rules = DietaryGuard.Rules(allergens: allergens, dislikes: [])
+    let historyIndex = FinderMealHistoryIndex(history)
     let cuisineCounts = Dictionary(grouping: saved, by: { FinderQuery.normalize($0.cuisine) })
       .mapValues { $0.reduce(0) { $0 + $1.cookCount } }
     for page in web {
@@ -241,7 +301,8 @@ enum FinderService {
       var coverageFilters = filters
       coverageFilters.sort = .readyToCook
       var record = FinderData.record(
-        recipe, entry: entry, history: history, inventory: inventory, filters: coverageFilters)
+        recipe, entry: entry, history: historyIndex.meals(for: recipe),
+        inventory: inventory, filters: coverageFilters)
       record.id = key
       record.cuisineCookCount = cuisineCounts[FinderQuery.normalize(recipe.cuisine), default: 0]
       record.hasAllergenConflict = !DietaryGuard.allergenHits(
@@ -297,7 +358,7 @@ enum FinderService {
     var lastPreviewCount = 0
     var alternatives = FinderQuery.alternatives(for: filters)
     let rules = DietaryGuard.Rules(allergens: allergens, dislikes: [])
-    let historyByTitle = Dictionary(grouping: history, by: { FinderQuery.normalize($0.title) })
+    let historyIndex = FinderMealHistoryIndex(history)
     let cuisineCounts = Dictionary(grouping: saved, by: { FinderQuery.normalize($0.cuisine) })
       .mapValues { $0.reduce(0) { $0 + $1.cookCount } }
     func consume(_ recipe: UserRecipe, entry: RecipeDatabaseEntry?) {
@@ -307,7 +368,7 @@ enum FinderService {
       guard seen.insert(key).inserted else { return }
       var record = FinderData.record(
         recipe, entry: entry,
-        history: historyByTitle[FinderQuery.normalize(recipe.title), default: []],
+        history: historyIndex.meals(for: recipe),
         inventory: inventory, filters: filters)
       record.id = key
       record.hasAllergenConflict = !DietaryGuard.allergenHits(

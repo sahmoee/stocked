@@ -35,6 +35,7 @@ struct RecipeVaultView: View {
     @Environment(AppSession.self) var session
     @Environment(\.stockedLayout) private var layoutMetrics
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.stockedMotion) private var motion
     @Environment(\.stockedScrollActivity) private var pageScrollActivity
     @State private var selectedTab       = 0
@@ -263,8 +264,8 @@ struct RecipeVaultView: View {
         VStack(alignment: .leading, spacing: 12) {
             referenceRecipeHero
             referenceRecipeDestinations
-            referenceAICard
             findRecipeCard
+            referenceRecipeRails
             Spacer(minLength: 24)
         }
         .stockedSnapTargetLayout()
@@ -347,98 +348,66 @@ struct RecipeVaultView: View {
     }
 
     private var referenceRecipeDestinations: some View {
-        StockedEqualHeightGrid(items: [0, 1, 2], id: \.self,
-            columns: layoutMetrics.isAccessibilityText || layoutMetrics.contentWidth < 570 ? 1 :
-                layoutMetrics.gridColumns(minimum: 190, maximum: 3, spacing: 12).count) { destination in
-            switch destination {
-            case 0:
-                referenceDestinationCard(image: "pantry_favorites", title: "My Collection",
-                    subtitle: "Recipes you’ve saved, created & loved.",
-                    detail: "\(hubStats.saved) recipe\(hubStats.saved == 1 ? "" : "s")") {
-                    navTarget = .saved
-                }
-            case 1:
-                referenceDestinationCard(image: "cook_photo_now", title: "Ready to Cook",
-                    subtitle: "Recipes that match your kitchen.", detail: nil) {
-                    // Was the unmatched web browser; this card promises kitchen matches.
-                    showReadyToCook = true
-                }
-            default:
-                referenceDestinationCard(image: "cook_photo_leftovers", title: "Past Meals",
-                    subtitle: "Find something worth making again.", detail: nil) {
-                    navTarget = .cooked
-                }
-            }
+        let columns = dynamicTypeSize.isAccessibilitySize ? 1 : 2
+        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: columns), spacing: 10) {
+            referenceDestinationCard(image: "pantry_favorites", title: "My Collection",
+                detail: "\(hubStats.saved) recipe\(hubStats.saved == 1 ? "" : "s")",
+                identifier: "collection") { navTarget = .saved }
+            referenceDestinationCard(image: "cook_photo_now", title: "Ready to Cook",
+                identifier: "readyToCook") { showReadyToCook = true }
+            referenceDestinationCard(image: "cook_photo_leftovers", title: "Past Meals",
+                identifier: "pastMeals") { navTarget = .cooked }
+            referenceDestinationCard(image: "cook_photo_surprise", title: "Create with Stocked AI",
+                identifier: "createAI") { createRoute = .ai }
+                .coachmarkAnchor("recipes.createAI")
         }
+        .frame(maxWidth: 560)
+        .frame(maxWidth: .infinity)
     }
 
-    private func referenceDestinationCard(image: String, title: String, subtitle: String,
-                                          detail: String?, action: @escaping () -> Void) -> some View {
-        CookPhotoButton(title: title, detail: subtitle, secondaryDetail: detail,
-                        assetName: image,
-                        minimumHeight: RecipeCardStyle.destinationHeight(
-                            isAccessibilitySize: dynamicTypeSize.isAccessibilitySize) ?? 135,
-                        action: action)
-    }
-
-    private var referenceAICard: some View {
-        Button {
-            createRoute = .ai
-        } label: {
-            referenceAIHorizontalContent
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .stockedPastelCard(fill: StockedPastel.oat(session.isDarkMode), radius: 14)
+    private func referenceDestinationCard(image: String, title: String, detail: String? = nil,
+                                          identifier: String, action: @escaping () -> Void) -> some View {
+        let shape = RoundedRectangle(cornerRadius: StockedUI.cornerRadiusLg)
+        return Button(action: action) {
+            Color.black
+                .aspectRatio(dynamicTypeSize.isAccessibilitySize ? 1.35 : 1, contentMode: .fit)
+                .overlay {
+                    GeometryReader { proxy in
+                        Image(image)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: proxy.size.width, height: proxy.size.height)
+                            .clipped()
+                    }
+                    .accessibilityHidden(true)
+                }
+                .overlay {
+                    LinearGradient(colors: [.clear, .black.opacity(0.4), .black.opacity(0.9)],
+                                   startPoint: .top, endPoint: .bottom)
+                    .accessibilityHidden(true)
+                }
+                .overlay(alignment: .bottomLeading) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(title)
+                            .font(.stockedSerif(17, weight: .semibold, relativeTo: .headline))
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if let detail {
+                            Text(detail)
+                                .font(.stockedSans(11, relativeTo: .caption))
+                        }
+                    }
+                    .foregroundStyle(.white)
+                    .padding(12)
+                    .accessibilityHidden(true)
+                }
+                .clipShape(shape)
+                .contentShape(shape)
         }
         .buttonStyle(.plain)
-        .a11yButton("Create with Stocked AI")
-        .accessibilityIdentifier("recipes.reference.createAI")
-        .coachmarkAnchor("recipes.createAI")
-    }
-
-    private var referenceAIHorizontalContent: some View {
-        HStack(spacing: 10) {
-            referenceAIIcon
-            referenceAICopy
-            Spacer(minLength: 8)
-            referenceAIAction
-        }
-    }
-
-    private var referenceAIIcon: some View {
-        ZStack {
-            Circle().stroke(session.accentColor, lineWidth: 1)
-            Image(systemName: "sparkles")
-                .font(.stockedSans(16, weight: .semibold, relativeTo: .body))
-                .foregroundStyle(session.accentColor)
-        }
-        .frame(width: 38, height: 38)
-        .accessibilityHidden(true)
-    }
-
-    private var referenceAICopy: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text("Create with Stocked AI")
-                .font(.stockedSerif(16, weight: .semibold, relativeTo: .headline))
-                .foregroundStyle(session.themeTextColor)
-                .fixedSize(horizontal: false, vertical: true)
-            Text("Turn an idea into a recipe.")
-                .font(.stockedSans(11, relativeTo: .caption))
-                .foregroundStyle(session.themeSecondaryText)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private var referenceAIAction: some View {
-        Text("Create")
-            .font(.stockedSans(11, weight: .bold, relativeTo: .caption))
-            .foregroundStyle(Color.stockedCharcoal)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
-            .background(StockedPastel.honey)
-            .clipShape(Capsule())
-            .fixedSize(horizontal: true, vertical: true)
+        .a11yButton(title)
+        .accessibilityValue(detail ?? "")
+        .accessibilityIdentifier("recipes.reference.\(identifier)")
     }
 
     private var referenceMoodRow: some View {
@@ -475,15 +444,10 @@ struct RecipeVaultView: View {
     }
 
     @ViewBuilder private var referenceRecipeRails: some View {
-        let firstRail = Array(discoverSnapshot.popular.prefix(3))
-        let firstIDs = Set(firstRail.map(\.id))
-        let secondRail = Array(
-            Self.uniqueRecipes(discoverSnapshot.dinners + discoverSnapshot.sweets + discoverSnapshot.pool)
-                .filter { !firstIDs.contains($0.id) }
-                .prefix(3)
-        )
-        referenceRecipeRail(title: "For you", recipes: firstRail)
-        referenceRecipeRail(title: "More to explore", recipes: secondRail)
+        referenceRecipeRail(title: "Popular Right Now", recipes: discoverSnapshot.popular)
+        referenceRecipeRail(title: "Dinner Ideas", recipes: discoverSnapshot.dinners)
+        referenceRecipeRail(title: "Something Sweet", recipes: discoverSnapshot.sweets)
+        referenceRecipeRail(title: "Drinks", recipes: discoverSnapshot.drinks)
     }
 
     @ViewBuilder private func referenceRecipeRail(title: String, recipes: [OnlineRecipe]) -> some View {
@@ -500,7 +464,7 @@ struct RecipeVaultView: View {
             let imageHeight = RecipeCardStyle.imageHeight
             let railMargin = layoutMetrics.horizontalPadding
             VStack(alignment: .leading, spacing: 9) {
-                referenceSectionHeader(title, actionTitle: "See all") { navTarget = .browseAll }
+                referenceSectionHeader(title, actionTitle: "See all") { navTarget = title == "Drinks" ? .drinks : .browseAll }
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(spacing: 10) {
                         ForEach(recipes) { recipe in
@@ -851,15 +815,33 @@ struct RecipeVaultView: View {
             consumePendingImportIfNeeded()
             recomputeHubStats()
         }
-        // The visible Recipes root is now the destination grid + Find a Recipe.
-        // Do not hydrate and classify the retired Discover rails behind `if false`
-        // when the tab appears; their actual destination owns loading on demand.
+        .task(id: scenePhase) {
+            guard scenePhase == .active else { return }
+            if onlineLoader.recipes.isEmpty {
+                onlineLoader.loadIfNeeded(profile: session.guestStore.cookingProfile)
+            }
+            refreshDiscoverRails()
+            while !Task.isCancelled {
+                do {
+                    try await Task.sleep(for: .seconds(30))
+                } catch {
+                    return
+                }
+                refreshDiscoverRails()
+            }
+        }
+        .onChange(of: onlineLoader.revision) { _, _ in refreshDiscoverRails() }
+        .onChange(of: mayUpdateDiscoverRails) { _, mayUpdate in
+            if mayUpdate { refreshDiscoverRails() }
+        }
         // #3 — recompute prepared hub stats only when their real inputs change (cheap
         // Int signature avoids comparing recipe image blobs every render).
         .onChange(of: hubStatsSignature) { _, _ in recomputeHubStats() }
         .onDisappear {
             discoverSnapshotTask?.cancel()
             discoverSnapshotTask = nil
+            discoverBuiltRevision = nil
+            recipeRailActivities.removeAll()
         }
         .onChange(of: session.pendingRecipeImport) { _, pending in
             if pending { consumePendingImportIfNeeded() }
@@ -922,38 +904,51 @@ struct RecipeVaultView: View {
     @State private var discoverSnapshot = DiscoverSnapshot()
     @State private var discoverSnapshotTask: Task<Void, Never>?
     @State private var discoverVisitSeed: UInt64 = 0
-    @State private var didBuildDiscoverSnapshotForVisit = false
-    @State private var lastDiscoverVisitRefresh = Date.distantPast
-
-    private nonisolated static func uniqueRecipes(_ recipes: [OnlineRecipe]) -> [OnlineRecipe] {
-        var seen = Set<String>()
-        return recipes.filter { seen.insert($0.id).inserted }
-    }
+    @State private var discoverBuiltRevision: Int?
+    @State private var discoverRefreshedBucket: UInt64?
 
     private var discoverSavedTitles: Set<String> {
         session.guestStore.savedRecipeTitles
     }
 
-    private func beginDiscoverVisit() {
-        // A tab selection can deliver both onAppear and the root-tab activation
-        // notification in the same transition. Treat that pair as one visit so the
-        // shared recipe database is read once, while later visits still reroll rails.
-        let now = Date()
-        guard now.timeIntervalSince(lastDiscoverVisitRefresh) > 0.5 else { return }
-        lastDiscoverVisitRefresh = now
-        discoverVisitSeed &+= 1
-        didBuildDiscoverSnapshotForVisit = false
-        // Fold all database work completed since the previous visit into one loader
-        // refresh. Observing every individual mutation made long-running sync/backfill
-        // jobs rebuild the rails indefinitely.
-        onlineLoader.refreshFromSharedDatabase(profile: session.guestStore.cookingProfile)
+    private var mayUpdateDiscoverRails: Bool {
+        scenePhase == .active && navTarget == nil && createRoute == nil
+            && !showCreate && !showReadyToCook && !showBrowseOnline
+            && !pageScrollActivity.isScrolling
+            && !recipeRailActivities.values.contains(where: \.isScrolling)
+    }
+
+    private func refreshDiscoverRails() {
+        guard mayUpdateDiscoverRails else { return }
+        let bucket = Self.discoverRotationBucket(Date())
+        if discoverRefreshedBucket != bucket {
+            discoverRefreshedBucket = bucket
+            onlineLoader.refreshFromSharedDatabase(profile: session.guestStore.cookingProfile)
+        }
+        let revision = onlineLoader.revision
+        guard !onlineLoader.recipes.isEmpty,
+              discoverBuiltRevision != revision || discoverVisitSeed != bucket else { return }
+        discoverVisitSeed = bucket
+        discoverBuiltRevision = revision
+        scheduleDiscoverSnapshotRebuild()
+    }
+
+    private nonisolated static func discoverRotationBucket(_ date: Date) -> UInt64 {
+        UInt64(max(0, floor(date.timeIntervalSince1970 / (30 * 60))))
+    }
+
+    // Stable for a half-hour slot; mix recipe ID into the seed so the feed
+    // samples across the pool instead of walking slices of source order.
+    private nonisolated static func discoverRank(_ id: String, seed: UInt64) -> UInt64 {
+        var value: UInt64 = 14_695_981_039_346_656_037
+        for byte in id.utf8 { value = (value ^ UInt64(byte)) &* 1_099_511_628_211 }
+        value &+= seed &* 0x9E3779B97F4A7C15
+        value = (value ^ (value >> 30)) &* 0xBF58476D1CE4E5B9
+        value = (value ^ (value >> 27)) &* 0x94D049BB133111EB
+        return value ^ (value >> 31)
     }
 
     private func manuallyRefreshDiscover() {
-        discoverSnapshotTask?.cancel()
-        discoverSnapshotTask = nil
-        discoverVisitSeed &+= 1
-        didBuildDiscoverSnapshotForVisit = false
         onlineLoader.forceRefresh(
             profile: session.guestStore.cookingProfile,
             pantry: Array(session.guestStore.inStockNameSet).prefix(8).map { $0 }
@@ -985,9 +980,12 @@ struct RecipeVaultView: View {
                 )
             }.value
             guard !Task.isCancelled else { return }
-            discoverSnapshot = snapshot
-            didBuildDiscoverSnapshotForVisit = true
             discoverSnapshotTask = nil
+            guard mayUpdateDiscoverRails else {
+                discoverBuiltRevision = nil
+                return
+            }
+            discoverSnapshot = snapshot
         }
     }
 
@@ -1003,7 +1001,8 @@ struct RecipeVaultView: View {
             let source = recipe.source.lowercased()
             if source.contains("cocktaildb") { return true }
             let category = recipe.category.lowercased()
-            return drinkWords.contains { category.contains($0) }
+            let words = category.split(whereSeparator: { !$0.isLetter })
+            return words.contains { drinkWords.contains(String($0)) }
         }
 
         var seenFood = Set<String>()
@@ -1012,12 +1011,13 @@ struct RecipeVaultView: View {
         var drinks: [OnlineRecipe] = []
 
         for recipe in recipes
-            where !recipe.imageURL.isEmpty
+            where !recipe.imageURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+               && recipe.ingredients.contains(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
                && OnlineRecipeFacts.hasRealInstructions(recipe.instructions) {
             let key = OnlineRecipeFacts.normalizedTitle(recipe.title)
             guard !key.isEmpty else { continue }
             if isDrink(recipe) {
-                if seenDrinks.insert(key).inserted, drinks.count < 8 {
+                if seenDrinks.insert(key).inserted {
                     drinks.append(recipe)
                 }
             } else if seenFood.insert(key).inserted {
@@ -1025,26 +1025,26 @@ struct RecipeVaultView: View {
             }
         }
 
-        // Rotate the verified pool on every page visit. The seed is captured before
-        // detached work begins, so switching away and back yields fresh rails without
-        // introducing a timer, network loop, or unstable SwiftUI identity.
-        func rotated(_ values: [OnlineRecipe], multiplier: UInt64) -> [OnlineRecipe] {
-            guard values.count > 1 else { return values }
-            let offset = Int((visitSeed &* multiplier) % UInt64(values.count))
-            guard offset > 0 else { return values }
-            return Array(values[offset...]) + Array(values[..<offset])
+        func ranked(_ values: [OnlineRecipe], salt: UInt64) -> [OnlineRecipe] {
+            let seed = visitSeed ^ salt
+            let entries: [(recipe: OnlineRecipe, rank: UInt64)] = values.map { recipe in
+                (recipe: recipe, rank: discoverRank(recipe.id, seed: seed))
+            }
+            let sorted = entries.sorted { lhs, rhs in
+                if lhs.rank != rhs.rank { return lhs.rank < rhs.rank }
+                return lhs.recipe.id < rhs.recipe.id
+            }
+            return sorted.map { $0.recipe }
         }
-        food = rotated(food, multiplier: 7)
-        drinks = rotated(drinks, multiplier: 3)
+        food = ranked(food, salt: 0)
+        drinks = Array(ranked(drinks, salt: 1).prefix(8))
 
-        var remaining = food
-        let hero = remaining.first
-        if hero != nil { remaining.removeFirst() }
+        let hero = food.first
 
         let sweetCategories: Set<String> = ["dessert", "breakfast"]
         let dinnerCategories: Set<String> = [
-            "beef", "chicken", "pasta", "pork", "lamb",
-            "seafood", "vegetarian", "vegan", "side"
+            "beef", "chicken", "pasta", "pork", "lamb", "dinner", "main", "main course",
+            "seafood", "vegetarian", "vegan", "side", "steak"
         ]
         var statuses: [String: OnlineRecipeMatch.Status] = [:]
 
@@ -1063,8 +1063,9 @@ struct RecipeVaultView: View {
         var used = Set<String>()
         func take(_ count: Int, matching: (OnlineRecipe) -> Bool) -> [OnlineRecipe] {
             var result: [OnlineRecipe] = []
-            for recipe in remaining
-                where result.count < count && !used.contains(recipe.id) && matching(recipe) {
+            for recipe in food {
+                guard result.count < count else { break }
+                guard !used.contains(recipe.id), matching(recipe) else { continue }
                 result.append(recipe)
                 used.insert(recipe.id)
             }
