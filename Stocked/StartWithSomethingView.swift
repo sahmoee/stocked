@@ -39,7 +39,6 @@ struct StartWithSomethingView: View {
                 if !expiringItems.isEmpty { section("Use these soon", expiringItems, urgent: true) }
                 proteinSection
                 otherSection
-
             }
             .navigationDestination(isPresented: $goIntent) {
                 if let cs = cookSession { CookingIntentView().environment(cs) }
@@ -173,7 +172,9 @@ struct StartWithSomethingView: View {
 
     private var inventoryColumnCount: Int {
         guard !layoutMetrics.isAccessibilityText, !layoutMetrics.prefersVerticalControls else { return 1 }
-        return layoutMetrics.gridColumns(minimum: 150, maximum: 2, spacing: 10).count
+        // A tile also has an icon and insets. At phone widths, two 150-point
+        // tiles leave too little room to show even everyday ingredient names.
+        return layoutMetrics.gridColumns(minimum: 220, maximum: 2, spacing: 10).count
     }
 
     private func section(_ title: String, _ items: [LocalInventoryItem], urgent: Bool) -> some View {

@@ -59,14 +59,15 @@ final class DesignVariantTests: XCTestCase {
             group?.set(retired, forKey: StockedDesignVariant.defaultsKey)
             UserDefaults.standard.set(false, forKey: DBKey.darkMode.rawValue)
             UserDefaults.standard.set(StockedLightTheme.tan.rawValue, forKey: StockedLightTheme.defaultsKey)
-            UserDefaults.standard.set(AppFont.rounded.rawValue, forKey: DBKey.appFont.rawValue)
+            UserDefaults.standard.set("Rounded", forKey: DBKey.appFont.rawValue)
             let session = makeSession()
             XCTAssertEqual(session.designVariant, .current)
             XCTAssertEqual(UserDefaults.standard.string(forKey: StockedDesignVariant.defaultsKey), "current")
             XCTAssertEqual(group?.string(forKey: StockedDesignVariant.defaultsKey), "current")
             XCTAssertFalse(session.isDarkMode)
             XCTAssertEqual(session.lightTheme, .tan)
-            XCTAssertEqual(session.appFont, .rounded)
+            XCTAssertEqual(session.appFont, .system)
+            XCTAssertEqual(UserDefaults.standard.string(forKey: DBKey.appFont.rawValue), "System")
         }
     }
 
@@ -84,6 +85,7 @@ final class DesignVariantTests: XCTestCase {
         let session = makeSession()
         var prefs = session.capturePreferences()
         prefs.designVariant = "eveningTable"
+        prefs.appFont = "Monospace"
         prefs.isDarkMode = false
         prefs.lightTheme = StockedLightTheme.tan.rawValue
         let decoded = try JSONDecoder().decode(KitchenPreferences.self, from: JSONEncoder().encode(prefs))
@@ -92,6 +94,7 @@ final class DesignVariantTests: XCTestCase {
         XCTAssertFalse(session.isDarkMode)
         XCTAssertEqual(session.lightTheme, .tan)
         XCTAssertEqual(session.capturePreferences().designVariant, "current")
+        XCTAssertEqual(session.capturePreferences().appFont, "System")
     }
 
     // MARK: Variant mapping
@@ -114,25 +117,6 @@ final class DesignVariantTests: XCTestCase {
         XCTAssertEqual(StockedDesignVariant.eveningTable.palette(dark: false)?.bg, 0x1B211E)
         XCTAssertEqual(StockedDesignVariant.eveningTable.palette(dark: true)?.accent, 0xD9B990)
 
-        // Typography applies only to editorial roles; explicit designs are untouched.
-        XCTAssertEqual(StockedDesignVariant.pantryJournal.typeface(for: .serif), .custom("Georgia"))
-        XCTAssertEqual(StockedDesignVariant.pantryJournal.typeface(for: .default), .custom("AvenirNext-Regular"))
-        XCTAssertEqual(StockedDesignVariant.kitchenStandard.typeface(for: .serif), .system(.default))
-        XCTAssertEqual(StockedDesignVariant.eveningTable.typeface(for: .serif), .custom("Georgia"))
-        XCTAssertNil(StockedDesignVariant.current.typeface(for: .serif))
-        XCTAssertNil(StockedDesignVariant.pantryJournal.typeface(for: .monospaced))
-    }
-
-    func testVariantFontFamiliesExistOnDevice() {
-        XCTAssertFalse(UIFont.fontNames(forFamilyName: "Georgia").isEmpty)
-        XCTAssertFalse(UIFont.fontNames(forFamilyName: "Avenir Next").isEmpty)
-        XCTAssertNotNil(UIFont(name: "AvenirNext-Regular", size: 14))
-        for weight: Font.Weight in [.regular, .medium, .semibold, .bold, .heavy] {
-            let face = StockedType.weightedCustomFace("AvenirNext-Regular", weight: weight)
-            XCTAssertNotNil(face.flatMap { UIFont(name: $0, size: 14) })
-        }
-        XCTAssertEqual(StockedType.weightedCustomFace("AvenirNext-Regular", weight: .semibold), "AvenirNext-DemiBold")
-        XCTAssertEqual(StockedType.weightedCustomFace("Georgia", weight: .bold), "Georgia-Bold")
     }
 
     func testGroceryLabelOnlyCustomizationKeepsContrastInEveryDesign() {
@@ -200,7 +184,13 @@ final class DesignVariantTests: XCTestCase {
             $0.userInterfaceStyle = .light
             $0[StockedLightThemeTrait.self] = .tan
         }
-        XCTAssertEqual(hex(bg.resolvedColor(with: tanCurrent)), 0xC7AB81, "Tan canvas is unchanged by default")
+        XCTAssertEqual(hex(bg.resolvedColor(with: tanCurrent)), 0xF0E4D3, "Tan uses the warmer linen canvas")
+        XCTAssertEqual(hex(UIColor(Color.stockedSheetCanvas(light: .tan, dark: false, variant: .current))), 0xF0E4D3)
+        let tanCard = UIColor(Color.appSurface(false)).resolvedColor(with: tanCurrent)
+        XCTAssertEqual(hex(tanCard), 0xF9F0E5)
+        XCTAssertEqual(hex(UIColor(Color.stockedSheetSurface(light: .tan, dark: false, variant: .current))), hex(tanCard))
+        XCTAssertEqual(hex(UIColor(Color.stockedSheetSurface(light: .pastel, dark: false, variant: .current))), 0xFFFBF6)
+        XCTAssertEqual(hex(UIColor(Color.stockedSheetSurface(light: .tan, dark: true, variant: .current))), 0x2D2923)
 
         let evening = UITraitCollection {
             $0.userInterfaceStyle = .dark

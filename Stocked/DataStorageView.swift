@@ -258,7 +258,6 @@ struct DataStorageView: View {
     }
 }
 
-
 @MainActor
 private enum AppCacheManager {
     nonisolated struct Usage: Sendable {

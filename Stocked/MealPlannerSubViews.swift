@@ -318,6 +318,8 @@ extension MealPlannerView {
             .stockedPastelCard(radius: 14)
             .padding(.horizontal, 20)
 
+            PlanNutritionCard(meals: plannedMeals)
+
             if !missingIngredients.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Missing ingredients").scaledFont(12, weight: .bold)
@@ -340,13 +342,10 @@ extension MealPlannerView {
 
             // Improvement #6: close the plan→grocery loop for the WHOLE week in one tap.
             // generateGroceryFromMealPlan() already skips in-stock items, cooked meals, and
-            // dedupes against the list — it just never had a caller until now.
+            // dedupes against the list. Quantity-safe: a preview is shown and nothing is written until confirmed.
             Button {
-                let added = session.guestStore.generateGroceryFromMealPlan()
-                ToastCenter.shared.success(added > 0
-                    ? "Added \(added) item\(added == 1 ? "" : "s") to grocery"
-                    : "Grocery already has everything for this plan")
                 HapticManager.select()
+                activeSheet = .groceryPreview
             } label: {
                 Label("Build Grocery List", systemImage: "cart.badge.plus")
                     .scaledFont(16, weight: .semibold, design: .serif)

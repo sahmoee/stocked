@@ -66,7 +66,7 @@ private struct GrocyConnectionView: View {
         .onDisappear { stop() }
         .onChange(of: session.guestStore.inventoryRevision) { _, _ in refreshReasons() }
         .onChange(of: session.guestStore.groceryRevision) { _, _ in refreshReasons() }
-        .sheet(isPresented: $showSetup) { ConnectionSetupEditor(kind: .grocy) { stop(); choices = []; loadCredentials() }.environment(session) }
+        .stockedSheet(isPresented: $showSetup) { ConnectionSetupEditor(kind: .grocy) { stop(); choices = []; loadCredentials() }.environment(session) }
         .confirmationDialog("Add these items to Stocked?", isPresented: $confirmImport, titleVisibility: .visible) {
             Button("Add selected items") { apply() }
             Button("Keep reviewing", role: .cancel) { }
@@ -255,7 +255,7 @@ private struct CalDAVConnectionView: View {
         .task { loadCredentials(); refreshCandidates() }
         .onDisappear { stop() }
         .onChange(of: signature) { _, _ in reviews = []; selectedWrites = []; refreshCandidates() }
-        .sheet(isPresented: $showSetup) { ConnectionSetupEditor(kind: .caldav) { stop(); calendars = []; reviews = []; loadCredentials() }.environment(session) }
+        .stockedSheet(isPresented: $showSetup) { ConnectionSetupEditor(kind: .caldav) { stop(); calendars = []; reviews = []; loadCredentials() }.environment(session) }
         .confirmationDialog("Publish these meals to your calendar?", isPresented: $confirmPublish, titleVisibility: .visible) {
             Button("Publish reviewed meals") { publish() }
             Button("Keep reviewing", role: .cancel) { }

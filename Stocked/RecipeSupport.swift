@@ -541,8 +541,6 @@ enum RecipeMerge {
     }
 }
 
-
-
 // MARK: - Recipe detail snapshots
 
 /// Precomputed values used by recipe detail screens. Keeping these values in one immutable
@@ -579,7 +577,6 @@ nonisolated struct RecipeOverviewSnapshot: Sendable, Equatable {
 
     static let empty = RecipeOverviewSnapshot(rows: [], missingItems: [], estimatedTimerMinutes: nil)
 }
-
 
 nonisolated struct UserRecipeDetailMetrics: Sendable {
     let averageRating: Double?

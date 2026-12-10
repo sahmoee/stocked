@@ -118,7 +118,7 @@ struct SettingsContent: View {
                 }
             }
         }
-        .sheet(item: $activeSheet) { sheet in
+        .stockedSheet(item: $activeSheet) { sheet in
             switch sheet {
             case .dataStorage:   DataStorageView().environment(session)
             case .storePopout:   PreferredStorePopout().environment(session)
@@ -274,7 +274,7 @@ struct SidebarContent: View {
         .scrollContentBackground(.hidden)
         .background(session.themeBgColor)
         .sheet(isPresented: $showSettingsPage) {
-            NavigationStack { SettingsPageView().environment(session) }
+            StockedSettingsSheet().environment(session)
         }
     }
 
@@ -303,7 +303,7 @@ struct SidebarContent: View {
 
 // MARK: - Drawer Content (iPhone)
 // Quick actions the drawer can request; MainTabView performs them after closing the drawer.
-enum DrawerQuickAction { case scanReceipt, scanBarcode, quickUpdate, addItems, search, stats, databases, editProfile, notifications, household, activity, dataStorage, transferKitchen, recipeSources, storePopout, homeWidgets }
+enum DrawerQuickAction { case settings, scanReceipt, scanBarcode, quickUpdate, addItems, search, stats, databases, editProfile, notifications, household, activity, dataStorage, transferKitchen, recipeSources, storePopout, homeWidgets }
 
 struct DrawerContent: View {
     // One enum drives a SINGLE .sheet(item:) (see DrawerSheet note above) so these present
@@ -313,7 +313,6 @@ struct DrawerContent: View {
         var id: Int { rawValue }
     }
     @State private var activeHomeSheet: HomeSheet? = nil
-    @State private var showsSettings = false
     @State private var orderStore = DrawerOrderStore.shared   // rearrangeable drawer rows
     @Environment(AppSession.self) var session
     @Environment(\.stockedMotion) private var motion
@@ -406,7 +405,7 @@ struct DrawerContent: View {
                     drawerButton("Home Widgets", icon: "square.grid.2x2") { runQuick(.homeWidgets) {} }
                     // The full Settings home — Preferences, Notifications, Data & Storage,
                     // Account (Log Out / Delete Account), and Help Center all live there now.
-                    drawerButton("Settings", icon: "gearshape.fill") { showsSettings = true }
+                    drawerButton("Settings", icon: "gearshape.fill") { runQuick(.settings) {} }
                         .accessibilityLabel("Open kitchen settings")
                         .accessibilityIdentifier("drawer.settings")
                 } header: { drawerHeader("Settings") }
@@ -441,21 +440,8 @@ struct DrawerContent: View {
             session.themeBgColor.ignoresSafeArea()
                 .shadow(color: .black.opacity(0.2), radius: 20, x: 8, y: 0)
         }
-        .accessibilityHidden(showsSettings)
-        .overlay {
-            if showsSettings {
-                NavigationStack {
-                    SettingsPageView(
-                        onClose: { motion.animate(.navigation, intent: .spatial) { showDrawer = false } },
-                        onBack: { showsSettings = false }
-                    )
-                        .environment(session)
-                }
-                .background(session.themeBgColor)
-            }
-        }
         // Edit Profile opens from the chef row. All four present via one .sheet(item:).
-        .sheet(item: $activeHomeSheet) { sheet in
+        .stockedSheet(item: $activeHomeSheet) { sheet in
             switch sheet {
             case .helpCenter:    HelpCenterSheet().environment(session)
             case .usageInsights: NavigationStack { UsageInsightsView().environment(session) }
@@ -639,7 +625,7 @@ struct BuildInfoFooter: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .sheet(isPresented: $showWhatsNew) {
+        .stockedSheet(isPresented: $showWhatsNew) {
             AppVersionView().environment(session).stockedPresentationSurface()
         }
     }
@@ -847,7 +833,7 @@ struct HouseholdSyncSheet: View {
         .stockedPresentationSurface()
         .onAppear { codeInput = session.householdCode }
         .dismissKeyboardOnTap()
-        .sheet(item: $sharePayload) { payload in
+        .stockedSheet(item: $sharePayload) { payload in
             CloudSharingView(share: payload.share,
                              container: CKContainer(identifier: "iCloud.Stocked"))
         }
@@ -960,9 +946,15 @@ struct HelpCenterSheet: View {
         NavigationStack {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 14) {
+                    helpSection("Get started")
+                    helpRow(icon: "plus.circle", title: "Add your first ingredient",
+                            detail: "On Home, tap Add an ingredient. Start with a few foods you have, then check Cook Now for meal ideas.")
+                    helpRow(icon: "lightbulb", title: "Quick tips",
+                            detail: "Open Quick tips on a tab to see how it works. To make dismissed tips available again, choose Replay App Tips in Settings.")
+
                     helpSection("Adding items")
                     helpRow(icon: "viewfinder", title: "Scan receipts",
-                            detail: "Open Scan Receipt from Home or the drawer, photograph your receipt, and confirm the detected items — they're added with store context automatically. Store-brand abbreviations (like HEB and Walmart) are expanded for you.")
+                            detail: "Open Scan Receipt from Home or the drawer. Photograph your receipt, review and correct the detected items, then add only the ones you want.")
                     helpRow(icon: "barcode.viewfinder", title: "Scan barcodes",
                             detail: "Point the camera at any product barcode to look it up and add it. No camera? Type the barcode number in manually.")
                     helpRow(icon: "scribble.variable", title: "Quick Update",
@@ -974,19 +966,19 @@ struct HelpCenterSheet: View {
                     helpRow(icon: "refrigerator", title: "Zones & expiry",
                             detail: "Items live in Fridge, Pantry, Freezer, or Staples. Expiring items surface on Home, in the Daily Brief, and in the Kitchen Report. Swipe any row to delete it.")
                     helpRow(icon: "exclamationmark.triangle", title: "Low-stock alerts",
-                            detail: "Running low on a staple? Stocked flags it and can add it to your grocery list so you never run out mid-recipe.")
+                            detail: "Stocked can flag staples that are running low and add them to your shopping list.")
                     helpRow(icon: "cart", title: "Grocery list",
                             detail: "The list groups by store section. Check items off as you shop, then move everything checked into your pantry from the ··· menu.")
                     helpRow(icon: "chart.pie", title: "Reports & insights",
                             detail: "The Kitchen Report and Usage Insights show what you have, what's expiring, and how you cook over time — all computed on your device.")
 
                     helpSection("Cooking & recipes")
-                    helpRow(icon: "sparkles", title: "Discover recipes",
-                            detail: "Browse recipes pulled from many free and keyed sources. Everything you fetch is saved to your on-device library, so search and suggestions work offline too.")
+                    helpRow(icon: "book", title: "Discover recipes",
+                            detail: "Browse recipes by ingredient or cuisine, and save recipes you want to make again.")
                     helpRow(icon: "globe", title: "Recipe & drink sources",
                             detail: "Turn sources on or off in Recipe Sources, add your own websites, and explore the Drinks section. Keyed sources (like Spoonacular or Suggestic) appear once configured.")
                     helpRow(icon: "flame", title: "Cook tab",
-                            detail: "Cook Now solves tonight. Cook Later gets the household ahead with Plan, Shop, and Prep views, a week and calendar overview, ingredient allocation and shortage checks, substitutions, and auto-generated prep. Finishing a cook updates inventory.")
+                            detail: "Use Cook Now to find meals you can make with what you have. In Cook Later, plan meals, check what you need to buy, and see what you can prep ahead.")
                     helpRow(icon: "wrench.and.screwdriver", title: "Kitchen Toolbox",
                             detail: "A hub of tools for planning, conversions, cooking, and reference — reachable from the drawer under Kitchen Tools.")
 
@@ -1014,7 +1006,7 @@ struct HelpCenterSheet: View {
                     helpRow(icon: "lock.shield", title: "Your data is yours",
                             detail: "No ads and no tracking. Data lives on your device and in your own iCloud. Erase All Data (device and iCloud together) or Delete Account are available in Settings.")
 
-                    Text("Need more help? Reach out from your App Store review or the support link on the product page.")
+                    Text("For more help, use the support link on Stocked’s App Store page.")
                         .scaledFont(12)
                         .foregroundStyle(session.themeSecondaryText)
                         .padding(.top, 6)

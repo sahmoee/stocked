@@ -181,7 +181,7 @@ struct SubstitutionsDatabaseTab: View {
                 .padding(.bottom, 40)
             }
         }
-        .sheet(item: $subsSheet) { sheet in
+        .stockedSheet(item: $subsSheet) { sheet in
             switch sheet {
             case let .edit(entry):
                 SubstitutionDetailSheet(entry: entry).environment(session)
@@ -484,7 +484,7 @@ struct AbbreviationsDatabaseTab: View {
                 .padding(.bottom, 40)
             }
         }
-        .sheet(item: $abbrSheet) { sheet in
+        .stockedSheet(item: $abbrSheet) { sheet in
             switch sheet {
             case .add:
                 AddAbbreviationSheet(existingEntry: nil).environment(session)

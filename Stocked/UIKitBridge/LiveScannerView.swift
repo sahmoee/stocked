@@ -7,6 +7,7 @@
 // SwiftUI view of the same name and produced a "Multiple commands produce" build
 // error under Xcode's synchronized file groups).
 import SwiftUI
+import Vision
 import VisionKit
 
 /// UIKit bridge: live barcode and text scanning via DataScannerViewController.
@@ -82,7 +83,8 @@ struct LiveScannerView: UIViewControllerRepresentable {
         private static func value(from item: RecognizedItem?) -> String? {
             switch item {
             case .barcode(let bc):
-                return bc.payloadStringValue
+                guard let raw = bc.payloadStringValue else { return nil }
+                return ScannedRetailBarcode.payload(raw, isUPCE: bc.observation.symbology == .upce)
             case .text(let text):
                 return text.transcript
             default:

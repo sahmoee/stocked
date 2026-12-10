@@ -6,12 +6,9 @@
 // exact failure mode AI Inventory Scan hit — see stocked-receipt-worker/CHANGES
 // for that fix).
 //
-// This is deliberately a FALLBACK, not a replacement: the cloud Worker runs a
-// larger model with fuller world knowledge and stays the primary path. On-device
-// only steps in per-chunk, when the Worker attempt for that chunk already failed
-// (see AIInventoryScan.scan). Availability is never assumed — every entry point
-// checks SystemLanguageModel.default.availability first and reports "unavailable"
-// (never crashes) on devices/OS versions/Settings states without Apple Intelligence.
+// The inventory scan tries this model before the cloud Worker. Availability
+// is checked at runtime: supported hardware alone does not mean the model is
+// enabled and ready. A missing model or failed response can use the Worker.
 //
 // Every public member exists unconditionally (even in a build config where the
 // FoundationModels SDK module itself isn't importable) so call sites never need
@@ -63,8 +60,7 @@ enum AppleOnDeviceAI {
     /// Scans one chunk of inventory items on-device and returns typed updates ready
     /// to merge into the same review list the cloud path produces. Throws a
     /// `StockedServiceError` on any failure (unavailable model, guardrail, timeout);
-    /// callers should catch and fall back to reporting the ORIGINAL cloud error, since
-    /// this is itself a fallback path — see `AIInventoryScan.scan`.
+    /// callers can fall back to the Worker or deterministic rules.
     static func scanInventory(items: [LocalInventoryItem], corrections: [String]) async throws -> [InventoryScanUpdate] {
         #if canImport(FoundationModels)
         return try await FoundationModelsInventoryScan.run(items: items, corrections: corrections)

@@ -12,6 +12,8 @@ struct FullScreenCookView: View {
     @Environment(\.stockedMotion) private var motion
     let recipeTitle: String
     let steps: [String]
+    /// Display-only ingredient captions under each step; the step text and speech are unchanged.
+    var scaledIngredients: [String] = []
     @Binding var currentCard: Int
     @Binding var completedSteps: Set<Int>
     var onFinish: () -> Void
@@ -129,6 +131,13 @@ struct FullScreenCookView: View {
                     .stockedSizeAwareScrollBounce([.vertical])
                 }
 
+                if steps.indices.contains(currentCard) {
+                    StepCaptionView(captions: StepIngredientCaptions.captions(
+                        for: steps[currentCard], scaledIngredients: scaledIngredients),
+                        tint: session.themeSecondaryText)
+                        .padding(.bottom, 6)
+                }
+
                 // Dot indicators
                 ScrollView(.horizontal, showsIndicators: false) {
                   HStack(spacing: 7) {
@@ -169,7 +178,7 @@ struct FullScreenCookView: View {
                             Image(systemName: atEnd ? "flag.fill" : "chevron.right")
                                 .scaledFont(15, weight: .bold)
                         }
-                        .foregroundStyle(atEnd ? Color.stockedCharcoal : session.themeTextColor)
+                        .foregroundStyle(atEnd ? Color.stockedWhite : session.themeTextColor)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 12)
                         .frame(minHeight: 56)

@@ -103,8 +103,8 @@ struct HandsOffOpportunityView: View {
             }
         }
         .padding(.horizontal, CookStyle.screenHPad)
-        .sheet(isPresented: $showQuickSides) { sideSheet(maxMinutes: 5, title: "5-minute sides") }
-        .sheet(isPresented: $showLongerSides) { sideSheet(maxMinutes: 15, title: "15-minute sides") }
+        .stockedSheet(isPresented: $showQuickSides) { sideSheet(maxMinutes: 5, title: "5-minute sides") }
+        .stockedSheet(isPresented: $showLongerSides) { sideSheet(maxMinutes: 15, title: "15-minute sides") }
     }
 
     private func optionCard(icon: String, title: String, subtitle: String, tint: Color, action: @escaping () -> Void) -> some View {

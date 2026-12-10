@@ -1,7 +1,20 @@
-// Shared settings home for the swipeable drawer and iPad presentation.
+// Shared settings home for the iPhone full-screen and iPad sheet presentations.
 // Section controls keep their existing owners; one item-driven presenter opens details.
 import SwiftUI
 import UIKit
+
+/// A finite-height sheet instead of a cover, including in compact-height windows.
+struct StockedSettingsSheet: View {
+    @Environment(AppSession.self) private var session
+
+    var body: some View {
+        NavigationStack { SettingsPageView() }
+            .presentationDetents([.fraction(0.80)])
+            .presentationDragIndicator(.visible)
+            .presentationCompactAdaptation(.none)
+            .presentationBackground(session.themeCardColor)
+    }
+}
 
 struct SettingsPageView: View {
     @Environment(AppSession.self) private var session
@@ -9,14 +22,10 @@ struct SettingsPageView: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.stockedMotion) private var motion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @AppStorage("stocked.qa.enabled") private var qaEnabled = false
-
-    var onClose: (() -> Void)? = nil
-    var onBack: (() -> Void)? = nil
 
     // ── Accordion state — one section open at a time ────────────────
     private enum SettingsSection: String, CaseIterable {
-        case appearance, cooking, kitchen, interaction, notifications, dataStorage, account, help, testing
+        case appearance, cooking, kitchen, interaction, notifications, aiPrivacy, dataStorage, account, help, testing
     }
     // Accordions start closed and remain mutually exclusive: opening one closes another.
     @State private var expanded: SettingsSection? = nil
@@ -38,66 +47,74 @@ struct SettingsPageView: View {
     @State private var showLogoutConfirm = false
 
     var body: some View {
-        ZStack {
-            session.themeBgColor.ignoresSafeArea()
+        VStack(spacing: 0) {
+            sheetHeader
             ScrollView(showsIndicators: false) {
-                VStack(spacing: 12) {
+                VStack(spacing: 3) {
                     profileCard
-                    sectionHeading("MAKE IT YOURS", detail: "A kitchen that feels like you.")
-                    accordion(.appearance, icon: "paintpalette.fill", tint: session.accentColor,
+                    sectionHeading("MAKE IT YOURS")
+                    accordion(.appearance, icon: "paintpalette.fill", tint: session.themeContrastAccent,
                               title: "Appearance", subtitle: "Theme, app icon & optional text settings") {
                         preferencesContent(.appearance)
                     }
-                    accordion(.interaction, icon: "hand.tap.fill", tint: Color.stockedInfo,
+                    accordion(.interaction, icon: "hand.tap.fill", tint: session.themeContrastAccent,
                               title: "Touch & Feedback", subtitle: "Haptics and interaction") {
                         preferencesContent(.interaction)
                     }
-                    sectionHeading("YOUR KITCHEN", detail: "Small defaults. Smoother everyday cooking.")
-                    accordion(.cooking, icon: "fork.knife", tint: Color.stockedGreen,
+                    sectionHeading("YOUR KITCHEN")
+                    accordion(.cooking, icon: "fork.knife", tint: session.themeContrastAccent,
                               title: "Cooking & Diet", subtitle: "Servings, measurements & dietary profile") {
                         preferencesContent(.cooking)
                     }
-                    accordion(.kitchen, icon: "basket.fill", tint: session.accentColor,
+                    accordion(.kitchen, icon: "basket.fill", tint: session.themeContrastAccent,
                               title: "Shopping & Sources", subtitle: "Your store, recipe sources & grocery defaults") {
                         preferencesContent(.kitchen)
                     }
-                    accordion(.notifications, icon: "bell.fill", tint: session.accentColor,
+                    accordion(.notifications, icon: "bell.fill", tint: session.themeContrastAccent,
                               title: "Notifications", subtitle: "Reminders and the Daily Brief") {
                         notificationsContent
                     }
-                    sectionHeading("KEEP IT CONNECTED", detail: "Your people, your kitchen, safely together.")
-                    settingsSectionRow(icon: "person.2.fill", tint: Color.stockedInfo,
+                    sectionHeading("KEEP IT CONNECTED")
+                    settingsSectionRow(icon: "person.2.fill", tint: session.themeContrastAccent,
                                        title: "Household",
                                        subtitle: session.householdCode.isEmpty ? "Share your pantry with family" : "Sharing · Code \(session.householdCode)") {
                         activeSheet = .household
+                    }
+                    accordion(.aiPrivacy, icon: "lock.shield", tint: session.themeContrastAccent,
+                              title: "AI & Privacy", subtitle: "On-device tools only") {
+                        let deviceAI = StockedAIPrivacy.deviceAvailability(modelAvailable: AppleOnDeviceAI.isAvailable)
+                        Text(deviceAI == .onDevice
+                             ? "Apple Intelligence is ready for supported inventory and receipt tools."
+                             : AppleOnDeviceAI.unavailableReason ?? "Apple Intelligence is unavailable on this device.")
+                            .scaledFont(12).foregroundStyle(session.themeSecondaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text("Cloud AI and new recipe generation aren't available in this build. You can still scan receipts, edit inventory, and import recipes without cloud AI.")
+                            .scaledFont(12).foregroundStyle(session.themeSecondaryText)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     accordion(.dataStorage, icon: "internaldrive.fill", tint: session.themeContrastAccent,
                               title: "Data & Storage", subtitle: "Backups, transfer, and erasing") {
                         dataStorageContent
                     }
-                    sectionHeading("HELP & MORE", detail: "A little guidance when you need it.")
-                    accordion(.help, icon: "questionmark.circle.fill", tint: session.accentColor,
+                    sectionHeading("HELP & MORE")
+                    accordion(.help, icon: "questionmark.circle.fill", tint: session.themeContrastAccent,
                               title: "Help & Support", subtitle: "Guides and getting unstuck") {
                         helpContent
                     }
                     accordion(.testing, icon: "checklist", tint: session.themeContrastAccent,
-                              title: "Testing & Diagnostics", subtitle: qaEnabled ? "Stocked QA is enabled" : "Optional tools for testing builds") {
-                        Toggle("Enable Stocked QA", isOn: $qaEnabled)
-                            .tint(session.accentColor)
-                        if qaEnabled {
-                            settingsSectionRow(icon: "checklist", tint: session.themeContrastAccent,
-                                               title: "Open Stocked QA",
-                                               subtitle: "Recipe imports, pantry, grocery, sync, tickets & reports") {
-                                activeSheet = .qa
-                            }
+                              title: "Testing & Diagnostics", subtitle: "Password-protected QA tools") {
+                        settingsSectionRow(icon: "checklist", tint: session.themeContrastAccent,
+                                           title: "Open Stocked QA",
+                                           subtitle: "Recipe imports, pantry, grocery, sync, tickets & reports") {
+                            activeSheet = .qa
                         }
-                        Text("Disabled by default. Enable only on builds being tested.")
+                        Text("Enter the QA password to access testing tools. Recording remains opt-in inside QA.")
                             .scaledFont(11).foregroundStyle(session.themeSecondaryText)
                             .fixedSize(horizontal: false, vertical: true)
                     }
 
-                    sectionHeading("ACCOUNT", detail: "Manage your access and account data.")
-                    accordion(.account, icon: "person.crop.circle", tint: Color.stockedGreen,
+                    sectionHeading("ACCOUNT")
+                    accordion(.account, icon: "person.crop.circle", tint: session.themeContrastAccent,
                               title: "Account", subtitle: accountSubtitle) {
                         accountContent
                     }
@@ -105,35 +122,15 @@ struct SettingsPageView: View {
                     BuildInfoFooter()
                         .padding(.top, 10)
                 }
-                .padding(.horizontal, 18).padding(.vertical, 12)
+                .frame(maxWidth: 660)
+                .padding(.horizontal, 20).padding(.bottom, 14)
+                .frame(maxWidth: .infinity)
             }
         }
-        .stockedPresentationSurface()
-        .navigationTitle("Settings")
+        .stockedPresentationSurface(width: .full, canvasColor: session.themeCardColor)
+        .toolbar(.hidden, for: .navigationBar)
         .qaScreen("Settings")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            if let onBack {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button(action: onBack) {
-                        Image(systemName: "chevron.left")
-                            .foregroundStyle(session.themeTextColor)
-                            .frame(minWidth: 44, minHeight: 44)
-                    }
-                    .accessibilityLabel("Back to menu")
-                }
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                Button { if let onClose { onClose() } else { dismiss() } } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .scaledFont(20)
-                        .foregroundStyle(session.themeSecondaryText)
-                        .frame(minWidth: 44, minHeight: 44)
-                }
-                .a11yButton("Close settings")
-            }
-        }
-        .sheet(item: $activeSheet) { sheet in
+        .stockedSheet(item: $activeSheet) { sheet in
             switch sheet {
             case .storePopout:   PreferredStorePopout().environment(session)
             case .household:     HouseholdHomeView().environment(session)
@@ -177,6 +174,32 @@ struct SettingsPageView: View {
         }
     }
 
+    private var sheetHeader: some View {
+        HStack(spacing: 8) {
+            Color.clear.frame(width: 44, height: 44).accessibilityHidden(true)
+            Text("Settings")
+                .font(.stockedSerif(20, weight: .semibold, relativeTo: .headline))
+                .foregroundStyle(session.themeTextColor)
+                .frame(maxWidth: .infinity)
+                .accessibilityAddTraits(.isHeader)
+            Button { dismiss() } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(session.themeTextColor)
+                    .frame(width: 44, height: 44)
+                    .background(session.themeTextColor.opacity(0.06),
+                                in: Circle().inset(by: 7))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Close Settings")
+            .accessibilityIdentifier("settings.done")
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 9)
+        .padding(.bottom, 3)
+    }
+
     private var profileCard: some View {
         Button { activeSheet = .editProfile } label: {
             let arrangement = dynamicTypeSize.isAccessibilitySize
@@ -190,31 +213,25 @@ struct SettingsPageView: View {
                         .foregroundStyle(session.themeTextColor)
                     Text(accountSubtitle)
                         .scaledFont(12).foregroundStyle(session.themeSecondaryText)
-                    Text("View & edit profile")
-                        .scaledFont(12, weight: .semibold).foregroundStyle(session.themeContrastAccent)
                 }
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.right")
                     .foregroundStyle(session.themeSecondaryText).accessibilityHidden(true)
             }
-            .padding(20)
+            .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(session.accentColor.opacity(0.09), in: RoundedRectangle(cornerRadius: 24))
-            .overlay(RoundedRectangle(cornerRadius: 24).strokeBorder(session.accentColor.opacity(0.16)))
+            .background(session.themeContrastAccent.opacity(0.07), in: RoundedRectangle(cornerRadius: 16))
         }
         .buttonStyle(.plain)
         .accessibilityHint("Edit your profile")
     }
 
-    private func sectionHeading(_ title: String, detail: String) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(title).scaledFont(11, weight: .bold).tracking(1.6)
-                .foregroundStyle(session.themeContrastAccent)
-            Text(detail).scaledFont(13).foregroundStyle(session.themeSecondaryText)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.top, 18).padding(.bottom, 4)
-        .accessibilityAddTraits(.isHeader)
+    private func sectionHeading(_ title: String) -> some View {
+        Text(title).scaledFont(11, weight: .bold).tracking(1.6)
+            .foregroundStyle(session.themeContrastAccent)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 14).padding(.bottom, 3)
+            .accessibilityAddTraits(.isHeader)
     }
 
     private var accountSubtitle: String {
@@ -231,7 +248,7 @@ struct SettingsPageView: View {
                 if !dynamicTypeSize.isAccessibilitySize {
                     Image(systemName: icon).scaledFont(15, weight: .semibold).foregroundStyle(session.themeTextColor)
                         .padding(9).frame(minWidth: 36, minHeight: 36)
-                        .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 9))
+                        .background(tint.opacity(0.10), in: RoundedRectangle(cornerRadius: 9))
                         .accessibilityHidden(true)
                 }
                 VStack(alignment: .leading, spacing: 2) {
@@ -245,15 +262,10 @@ struct SettingsPageView: View {
                     .foregroundStyle(session.themeSecondaryText)
                     .accessibilityHidden(true)
             }
-            .padding(16)
-            .background(
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .fill(session.themeCardColor)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 20, style: .continuous)
-                            .strokeBorder(session.accentColor.opacity(session.isDarkMode ? 0.12 : 0.08), lineWidth: 1)
-                    )
-            )
+            .padding(.horizontal, 8)
+            .padding(.vertical, 12)
+            .frame(minHeight: 44)
+            .overlay(alignment: .bottom) { VStack(spacing: 0) { Divider() }.accessibilityHidden(true) }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -278,7 +290,7 @@ struct SettingsPageView: View {
                     if !dynamicTypeSize.isAccessibilitySize {
                         Image(systemName: icon).scaledFont(15, weight: .semibold).foregroundStyle(session.themeTextColor)
                             .padding(9).frame(minWidth: 36, minHeight: 36)
-                            .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 9))
+                            .background(tint.opacity(0.10), in: RoundedRectangle(cornerRadius: 9))
                             .accessibilityHidden(true)
                     }
                     VStack(alignment: .leading, spacing: 2) {
@@ -297,12 +309,15 @@ struct SettingsPageView: View {
                         .rotationEffect(.degrees(isOpen ? 180 : 0))
                         .accessibilityHidden(true)
                 }
-                .padding(16)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 12)
+                .frame(minHeight: 44)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .a11yButton(title, hint: isOpen ? "Collapse" : "Expand")
             .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
+            .accessibilityIdentifier("settings.section.\(section.rawValue)")
 
             if isOpen {
                 Divider().padding(.horizontal, 16)
@@ -313,14 +328,7 @@ struct SettingsPageView: View {
                 .transition(.opacity.combined(with: .stockedMove(edge: .top)))
             }
         }
-        .background(
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .fill(session.themeCardColor)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 20, style: .continuous)
-                        .strokeBorder(session.accentColor.opacity(session.isDarkMode ? 0.12 : 0.08), lineWidth: 1)
-                )
-        )
+        .overlay(alignment: .bottom) { VStack(spacing: 0) { Divider() }.accessibilityHidden(true) }
     }
 
     // MARK: - Preferences

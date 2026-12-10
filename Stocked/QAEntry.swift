@@ -89,17 +89,18 @@ struct QAUnlockGate<Content: View>: View {
                     .scaledFont(13)
                     .foregroundStyle(session.themeTextColor.opacity(0.7))
                     .multilineTextAlignment(.center)
-                HStack(spacing: 16) {
-                    ForEach(0..<4, id: \.self) { index in
-                        Circle()
-                            .fill(index < code.count ? Color.stockedGold : session.themeTextColor.opacity(0.2))
-                            .frame(width: 14, height: 14)
-                    }
-                }
-                .padding(.top, 48)
-                .offset(x: shake ? -8 : 0)
-                .animation(shake ? .default.repeatCount(3, autoreverses: true).speed(4) : .default, value: shake)
-                Text("Enter your four-digit access code")
+                SecureField("QA password", text: $code)
+                    .textContentType(.password)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(.go)
+                    .onSubmit { tryUnlock() }
+                    .textFieldStyle(.roundedBorder)
+                    .accessibilityIdentifier("qa.password")
+                    .padding(.top, 32)
+                    .offset(x: shake ? -8 : 0)
+                    .animation(shake ? .default.repeatCount(3, autoreverses: true).speed(4) : .default, value: shake)
+                Text(lockedMessage)
                     .scaledFont(11)
                     .foregroundStyle(session.themeTextColor.opacity(0.7))
                     .padding(.top, 8)
@@ -108,7 +109,12 @@ struct QAUnlockGate<Content: View>: View {
                         .scaledFont(12).foregroundStyle(.red)
                         .padding(.top, 8)
                 }
-                keypad.padding(.top, 40)
+                Button("Unlock QA") { tryUnlock() }
+                    .buttonStyle(.borderedProminent)
+                    .tint(session.accentColor)
+                    .disabled(code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .accessibilityIdentifier("qa.unlock")
+                    .padding(.top, 24)
                 Button("Cancel") { dismiss() }
                     .scaledFont(16)
                     .foregroundStyle(session.themeTextColor.opacity(0.7))
@@ -121,41 +127,6 @@ struct QAUnlockGate<Content: View>: View {
         }
         .navigationTitle("QA")
         .navigationBarTitleDisplayMode(.inline)
-    }
-
-    private var keypad: some View {
-        VStack(spacing: 16) {
-            ForEach([[1, 2, 3], [4, 5, 6], [7, 8, 9], [0]], id: \.self) { row in
-                HStack(spacing: 24) {
-                    if row == [0] { Color.clear.frame(width: 72, height: 72) }
-                    ForEach(row, id: \.self) { digit in
-                        Button {
-                            guard code.count < 4 else { return }
-                            code.append(String(digit))
-                            if code.count == 4 { tryUnlock() }
-                        } label: {
-                            Text("\(digit)")
-                                .scaledFont(28)
-                                .frame(width: 72, height: 72)
-                                .background(Circle().fill(session.themeCardColor))
-                        }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(session.themeTextColor)
-                    }
-                    if row == [0] {
-                        Button {
-                            if !code.isEmpty { code.removeLast() }
-                        } label: {
-                            Image(systemName: "delete.left")
-                                .scaledFont(20)
-                                .frame(width: 72, height: 72)
-                        }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(Color.stockedAccentInk)
-                    }
-                }
-            }
-        }
     }
 
     private func tryUnlock() {

@@ -78,7 +78,7 @@ struct DailyBriefOverlay: View {
             }
             await loadHouseholdActivity()
         }
-        .sheet(item: $detailSheet) { sheet in
+        .stockedSheet(item: $detailSheet) { sheet in
             NavigationStack {
                 ExpiringItemsView(mode: sheet.mode).environment(session)
             }
@@ -761,7 +761,7 @@ struct ExpiringItemsView: View {
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .task { await loadUseUpRecipes() }
-        .sheet(item: $selectedItem) { item in
+        .stockedSheet(item: $selectedItem) { item in
             // Was a dead-end serving picker (the neutralized ServingSizeView with
             // isCookNow: false advanced nowhere). Now: cook around this item —
             // recipes built on the expiring ingredient, using the saved household
@@ -774,8 +774,8 @@ struct ExpiringItemsView: View {
             }
             .presentationDetents([.medium, .large])
         }
-        .sheet(item: $selectedRecipe) { recipe in
-            OnlineRecipeDetailView(recipe: recipe).environment(session)
+        .stockedSheet(item: $selectedRecipe) { recipe in
+            StockedRecipeSheet(recipe: StockedRecipeDetail.recipe(from: recipe)).environment(session)
         }
     }
 

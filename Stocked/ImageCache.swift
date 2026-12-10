@@ -857,7 +857,7 @@ struct CachedAsyncImage: View {
 
     var body: some View {
         ZStack {
-            if let img = loadedImage {
+            if loadedImageID == loadID, let img = loadedImage {
                 Image(uiImage: img).resizable().scaledToFill()
                     .opacity(appeared ? 1 : 0)
                     .onAppear {
@@ -914,8 +914,8 @@ struct CachedAsyncImage: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(resolveName.map { "Photo for \($0)" } ?? "Recipe photo")
-        .accessibilityValue(loadedImage != nil ? "Loaded" : isLoading ? "Loading photo" : "Photo unavailable")
-        .sheet(isPresented: $showPicker) { PhotoPickerSheet { onUpdate?($0) } }
+        .accessibilityValue(loadedImageID == loadID && loadedImage != nil ? "Loaded" : isLoading ? "Loading photo" : "Photo unavailable")
+        .stockedSheet(isPresented: $showPicker) { PhotoPickerSheet { onUpdate?($0) } }
         .task(id: taskID) { await loadImage(activity: scrollActivity) }
     }
 

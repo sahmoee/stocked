@@ -127,17 +127,73 @@ final class StockedLogicTests: XCTestCase {
                 RecipeIngredient(name: "basil", amount: "1 bunch")
             ]
         )
-        soup.cookCount = 1
+        soup.instructions = ["Simmer the tomatoes and basil."]
         var salad = UserRecipe(
             title: "Tomato salad",
             ingredients: [RecipeIngredient(name: "tomatoes", amount: "2")]
         )
-        salad.cookCount = 8
+        salad.instructions = ["Toss the tomatoes."]
 
+        let classified = [
+            ClassifiedRecipe(recipe: soup, readiness: .exact, resolutions: [
+                .init(name: "tomato", amount: "4", status: .inStock),
+                .init(name: "basil", amount: "1 bunch", status: .inStock)
+            ]),
+            ClassifiedRecipe(recipe: salad, readiness: .exact, resolutions: [
+                .init(name: "tomatoes", amount: "2", status: .inStock)
+            ])
+        ]
         let picks = HomeReadyToCookPolicy.picks(
-            recipes: [salad, soup], inventory: [tomato, basil], limit: 2, now: now)
+            classified: classified, inventory: [tomato, basil], limit: 2, now: now)
 
-        XCTAssertEqual(picks.map(\.title), ["Tomato basil soup", "Tomato salad"])
+        XCTAssertEqual(picks.map { $0.recipe.title }, ["Tomato basil soup", "Tomato salad"])
+        XCTAssertEqual(picks.first?.useSoonIngredient, "Tomatoes")
+    }
+
+    func testHomeUseFirstRanksBeforeLimitWithoutPromotingIneligibleRecipes() {
+        let now = Date(timeIntervalSince1970: 2_000_000_000)
+        let calendar = Calendar.current
+
+        func stock(_ name: String, expiry: Int? = nil, quantity: Int = 1) -> LocalInventoryItem {
+            var item = LocalInventoryItem(name: name)
+            item.quantity = quantity
+            item.expirationDate = expiry.flatMap { calendar.date(byAdding: .day, value: $0, to: now) }
+            return item
+        }
+        func meal(_ title: String, _ ingredient: String,
+                  readiness: CookNowReadiness = .exact, reserved: Bool = false) -> ClassifiedRecipe {
+            var recipe = UserRecipe(title: title, instructions: ["Cook and serve."])
+            recipe.dishRole = .unspecified
+            var item = ClassifiedRecipe(recipe: recipe, readiness: readiness, resolutions: [
+                .init(name: ingredient, amount: "1", status: .inStock)
+            ])
+            item.usesReserved = reserved ? [ingredient] : []
+            return item
+        }
+
+        let inventory = [
+            stock("Rice"), stock("Lentils"), stock("Carrots", expiry: 2),
+            stock("Tomatoes", expiry: 1), stock("Basil", expiry: 1),
+            stock("Tomato", expiry: -1), stock("Celery", expiry: -1),
+            stock("Kale", expiry: 0, quantity: 0), stock("Peas", expiry: 0)
+        ]
+        let candidates = [
+            meal("Rice bowl", "rice"), meal("Lentil stew", "lentils"),
+            meal("Carrot soup", "carrots"), meal("Expired celery soup", "celery"),
+            meal("Out of stock kale bake", "kale"), meal("Unconfirmed pea soup", "peas", readiness: .missingOne),
+            meal("Reserved pea casserole", "peas", reserved: true),
+            meal("Tomato casserole", "tomatoes"), meal("Basil pasta", "basil")
+        ]
+
+        let first = HomeReadyToCookPolicy.picks(classified: candidates, inventory: inventory, limit: 1, now: now)
+        XCTAssertEqual(first.map { $0.recipe.title }, ["Tomato casserole"])
+        XCTAssertEqual(first.first?.useSoonIngredient, "Tomatoes")
+
+        let all = HomeReadyToCookPolicy.picks(classified: candidates, inventory: inventory, limit: 7, now: now)
+        XCTAssertEqual(all.map { $0.recipe.title },
+                       ["Tomato casserole", "Basil pasta", "Carrot soup", "Rice bowl", "Lentil stew"])
+        XCTAssertEqual(all.map(\.useSoonIngredient), ["Tomatoes", "Basil", "Carrots", nil, nil])
+        XCTAssertTrue(HomeReadyToCookPolicy.picks(classified: candidates, inventory: inventory, limit: 0, now: now).isEmpty)
     }
 
     @MainActor

@@ -48,6 +48,10 @@ struct RecipeCreateOptionsSheet: View {
                                title: "Create Recipe",
                                subtitle: "Start from a blank form") { choose(.scratch) }
 
+                    optionCard(icon: "sparkles", tint: session.accentColor,
+                               title: "Create with AI",
+                               subtitle: RecipeGeneratorAI.isOnDeviceAvailable ? "Create on this device, then review and save your recipe" : "Requires Apple Intelligence") { choose(.ai) }
+
                     optionCard(icon: "safari", tint: session.themeContrastAccent,
                                title: "Browse recipe websites",
                                subtitle: "Open a recipe website and review an import") { choose(.browser) }
@@ -78,7 +82,7 @@ struct RecipeCreateOptionsSheet: View {
                     Button("Cancel") { dismiss() }.foregroundStyle(session.accentColor)
                 }
             }
-            .sheet(isPresented: $showRecipeFiles) { PortableRecipeFilesView().environment(session).stockedPresentationSurface() }
+            .stockedSheet(isPresented: $showRecipeFiles) { PortableRecipeFilesView().environment(session).stockedPresentationSurface() }
         }
         .stockedPresentationSurface()
     }
@@ -115,6 +119,8 @@ struct RecipeCreateOptionsSheet: View {
 struct RecipeURLImportSheet: View {
     @Environment(AppSession.self) var session
     @Environment(\.dismiss) var dismiss
+    @Environment(\.stockedLayout) private var layout
+    @Environment(\.dynamicTypeSize) private var typeSize
     /// Hands back a parsed form (+source) for the parent to open in CreateRecipeView.
     var onParsed: (AddRecipeForm, String) -> Void
 
@@ -129,41 +135,55 @@ struct RecipeURLImportSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    Text("Paste a link to a recipe page. We'll pull the title, ingredients, and steps for you to review.")
-                        .scaledFont(14).foregroundStyle(session.themeSecondaryText)
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Paste a recipe link. You can review it before saving.")
+                        .font(.stockedBody)
+                        .foregroundStyle(session.themeSecondaryText)
                         .fixedSize(horizontal: false, vertical: true)
 
-                    TextField("https://…", text: $urlText)
-                        .textInputAutocapitalization(.never).autocorrectionDisabled()
-                        .keyboardType(.URL).focused($focused)
-                        .scaledFont(15)
-                        .textFieldStyle(StockedThemedTextFieldStyle())
-                        .accessibilityLabel("Recipe URL")
+                    Text("Recipe URL")
+                        .font(.stockedBodyBold)
+                        .foregroundStyle(session.themeTextColor)
+                        .accessibilityHidden(true)
+                        .padding(.top, 4)
 
-                    RecipeBrowserLink(url: urlText, title: "View before importing")
+                    inputRow
 
-                    PasteButton(payloadType: String.self) { values in
-                        if let text = values.first, let url = RecipeImportCoordinator.normalizedURLString(from: text) { urlText = url }
-                        else { error = "The clipboard doesn’t contain a supported recipe link." }
-                    }.tint(session.accentColor).disabled(loading)
-                        .accessibilityLabel("Paste recipe link")
-
-                    if loading {
-                        HStack(spacing: 8) {
-                            ProgressView().controlSize(.small).tint(session.accentColor)
-                            Text(stage).scaledFont(13).foregroundStyle(session.themeSecondaryText)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
+                    if loading, !stage.isEmpty {
+                        Text(stage)
+                            .font(.stockedBody)
+                            .foregroundStyle(session.themeSecondaryText)
                     }
 
                     if let error {
-                        Text(error).scaledFont(13).foregroundStyle(Color.stockedErrorInk)
+                        Text(error)
+                            .font(.stockedBody)
+                            .foregroundStyle(Color.stockedErrorInk)
                     }
+
+                    Button {
+                        if loading { cancelImport() }
+                        else { startImport() }
+                    } label: {
+                        HStack {
+                            if loading { ProgressView().tint(Color.stockedWhite) }
+                            Text(loading ? "Cancel Import" : "Import")
+                        }
+                    }
+                    .stockedPrimary(
+                        accent: loading ? .stockedError : nil,
+                        fg: loading ? .stockedWhite : nil
+                    )
+                    .disabled(!loading && !isValidURL)
+
+                    RecipeBrowserLink(url: urlText, title: "View before importing")
+                        .font(.stockedBody)
+                        .tint(session.themeContrastAccent)
                 }
                 .padding(20)
             }
-            .background(session.themeBgColor.ignoresSafeArea())
+            .scrollDismissesKeyboard(.interactively)
+            .background(session.themeCardColor.ignoresSafeArea())
             .navigationTitle("Import from URL")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -171,27 +191,66 @@ struct RecipeURLImportSheet: View {
                     Button("Cancel") { dismiss() }.foregroundStyle(session.accentColor)
                 }
             }
-            .safeAreaInset(edge: .bottom) {
-                Button {
-                    if loading { cancelImport() }
-                    else { importTask = Task { await fetch() } }
-                } label: {
-                    HStack {
-                        if loading { ProgressView().tint(Color.stockedWhite) }
-                        Text(loading ? "Cancel Import" : "Import")
-                            .scaledFont(16, weight: .semibold)
-                    }
-                }
-                .stockedPrimary(
-                    accent: loading ? .stockedError : .selectedTabBackground,
-                    fg: loading ? .stockedWhite : .selectedTabForeground(session.isDarkMode)
-                )
-                .disabled(!loading && !isValidURL)
-                .padding(.horizontal, 20).padding(.bottom, 12)
-            }
             .onDisappear { cancelImport() }
         }
-        .stockedPresentationSurface()
+        .stockedPresentationSurface(canvasColor: session.themeCardColor)
+        .presentationBackground(session.themeCardColor)
+    }
+
+    private var inputRow: some View {
+        let row = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 8))
+        let border = RoundedRectangle(cornerRadius: layout.controlCornerRadius, style: .continuous)
+        return row {
+            TextField("Recipe URL", text: $urlText, prompt: Text("https://…").foregroundColor(session.themeSecondaryText))
+                .textFieldStyle(.plain)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .keyboardType(.URL)
+                .submitLabel(.go)
+                .onSubmit(startImport)
+                .focused($focused)
+                .font(.stockedBody)
+                .foregroundStyle(session.themeTextColor)
+                .tint(session.accentColor)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, layout.controlHorizontalPadding)
+                .frame(minHeight: layout.minimumControlHeight)
+                .background(session.themeCardColor, in: border)
+                .overlay {
+                    border.strokeBorder(focused ? session.themeContrastAccent : session.themeTextColor.opacity(0.18))
+                        .allowsHitTesting(false)
+                }
+
+            PasteButton(payloadType: String.self) { values in
+                if let text = values.first, let url = RecipeImportCoordinator.normalizedURLString(from: text) {
+                    urlText = url
+                    error = nil
+                } else {
+                    error = "The clipboard doesn’t contain a supported recipe link."
+                }
+            }
+            .frame(minHeight: layout.minimumControlHeight)
+            .tint(session.themeContrastAccent)
+            .disabled(loading)
+            .accessibilityLabel("Paste recipe link")
+        }
+    }
+
+    private func startImport() {
+        guard !loading, !urlText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        guard isValidURL else {
+            error = "Enter a valid recipe link."
+            return
+        }
+        // Reserve the action immediately; repeated keyboard or button taps must not queue imports.
+        guard importTask == nil else { return }
+        importTask = Task {
+            await fetch()
+            if !Task.isCancelled { importTask = nil }
+        }
     }
 
     private var isValidURL: Bool {

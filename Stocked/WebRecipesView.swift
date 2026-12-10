@@ -48,7 +48,6 @@ struct WebRecipesView: View {
     @State private var lastApproachingRecipeID: UUID? = nil
     @State private var prefetchScope = UUID().uuidString
 
-
     private var qualifiedSources: [RecipeSource] {
         var seen = Set<String>()
         return manager.recipes.compactMap { recipe in
@@ -310,7 +309,7 @@ struct WebRecipesView: View {
         .onDisappear {
             ImageCache.shared.cancelScheduledPrefetch(scope: prefetchScope)
         }
-        .sheet(item: $activeSheet) { sheet in
+        .stockedSheet(item: $activeSheet) { sheet in
             switch sheet {
             case let .detail(recipe):
                 WebRecipeDetailView(recipe: recipe).environment(session)
@@ -824,7 +823,7 @@ struct WebRecipeDetailView: View {
                 }
             }
         }
-        .sheet(item: $planningContext) { context in
+        .stockedSheet(item: $planningContext) { context in
             NavigationStack {
                 CookLaterWorkspaceView(context: context) {
                     motion.animate(.standard) { addedToCalendar = true }
@@ -887,14 +886,14 @@ struct WebRecipeDetailView: View {
         VStack(alignment: .leading, spacing: 12) {
             InfoRow(label: "Source",    value: recipe.sourceName)
             if !recipe.category.isEmpty { InfoRow(label: "Category", value: recipe.category) }
-            if !recipe.cuisine.isEmpty  { InfoRow(label: "Cuisine",  value: recipe.cuisine)  }
+            if !recipe.cuisine.isEmpty { InfoRow(label: "Cuisine",  value: recipe.cuisine)  }
             if let prep = recipe.prepMinutes { InfoRow(label: "Prep Time",  value: "\(prep) min") }
             if let cook = recipe.cookMinutes { InfoRow(label: "Cook Time",  value: "\(cook) min") }
             if let tot  = recipe.totalMinutes { InfoRow(label: "Total Time", value: "\(tot) min") }
             if !recipe.servings.isEmpty { InfoRow(label: "Servings", value: recipe.servings) }
             if !recipe.difficulty.isEmpty { InfoRow(label: "Difficulty", value: recipe.difficulty) }
-            if let cal = recipe.calories   { InfoRow(label: "Calories",  value: cal) }
-            if let r   = recipe.rating     { InfoRow(label: "Rating",    value: "\(String(format: "%.1f", r))/5") }
+            if let cal = recipe.calories { InfoRow(label: "Calories",  value: cal) }
+            if let r   = recipe.rating { InfoRow(label: "Rating",    value: "\(String(format: "%.1f", r))/5") }
 
             if !recipe.tags.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
@@ -922,7 +921,6 @@ struct WebRecipeDetailView: View {
             }
         }
     }
-
 }
 
 // MARK: - Supporting sub-views
@@ -1150,6 +1148,5 @@ struct URLImportSheet: View {
         }
     }
 }
-
 
 #Preview { WebRecipesView().environment(AppSession()) }

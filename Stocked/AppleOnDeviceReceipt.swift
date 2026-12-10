@@ -1,43 +1,5 @@
-//
-//  AppleOnDeviceReceipt.swift
-//  Stocked
-//
-//  Turns the text Vision already extracted from a receipt into structured line
-//  items, on-device, with no network.
-//
-//  ─────────────────────────────────────────────────────────────────────────
-//  What this replaces
-//  ─────────────────────────────────────────────────────────────────────────
-//  ReceiptScannerView.swift has two stages:
-//
-//      photo ──Vision OCR (on-device)──▶ text ──Worker /receiptText──▶ items
-//                                              └─fails──▶ fallbackParse (regex)
-//
-//  The first stage is already local — the app's own design deliberately keeps
-//  photos on the device. Only the *text* leaves. But when the Worker is
-//  unreachable, the second stage collapses to a regex, and a supermarket
-//  receipt full of "GV WHL MLK 1G" and "***SAVINGS***" is precisely what a
-//  regex is worst at.
-//
-//  Foundation Models slots into that gap: same input (text the device already
-//  has), no world knowledge required, and it turns "offline means a bad scan"
-//  into "offline means a good scan by a smaller model".
-//
-//  Why the photo path still goes to the cloud: Foundation Models on iOS 26.0 is
-//  text-only, and receipt photos are the case where a vision-capable cloud
-//  model is genuinely better. This file is for the text stage only.
-//
-//  Why not make this the default even when online: a long receipt is a lot of
-//  noisy tokens, and the cloud model resolves abbreviated retailer SKUs
-//  ("GV" -> Great Value) meaningfully better. Cloud first, this second — the
-//  inverse of AppleOnDeviceIntent.swift, for the opposite reasons.
-//
-//  Self-contained: depends only on Foundation and FoundationModels. See
-//  "Wiring" at the bottom.
-//
-//  NOT COMPILED HERE. Build in Xcode; see the Verification note.
-//
-
+// Reads Vision OCR receipt text with Apple Intelligence entirely on-device.
+// The scanner owns consent and any optional text-only Unified Worker fallback.
 import Foundation
 import os
 
@@ -63,6 +25,7 @@ struct OnDeviceReceiptLine: Sendable, Equatable {
 struct OnDeviceReceiptResult: Sendable {
     let store: String?
     let lines: [OnDeviceReceiptLine]
+    var complete: Bool = true
 }
 
 enum OnDeviceReceiptError: LocalizedError {
@@ -162,7 +125,7 @@ enum AppleOnDeviceReceipt {
         }
 
         if collected.isEmpty, let lastError { throw lastError }
-        return OnDeviceReceiptResult(store: store, lines: dedupe(collected))
+        return OnDeviceReceiptResult(store: store, lines: dedupe(collected), complete: lastError == nil)
         #else
         throw OnDeviceReceiptError.unavailable("Apple Intelligence isn't available in this build.")
         #endif
@@ -291,38 +254,3 @@ private enum FoundationModelsReceipt {
 }
 
 #endif
-
-// MARK: - Wiring
-//
-// In ReceiptScannerView.swift, the text stage currently reads roughly:
-//
-//     let items = (try? await StockedWorkerClient.requestData(route: .receiptText, ...))
-//                 .flatMap(decode) ?? fallbackParse(text)
-//
-// Insert the on-device model between those two, so it becomes the *second*
-// choice rather than the last:
-//
-//     if let cloud = try? await worker(.receiptText, text) { return cloud }
-//     if AppleOnDeviceReceipt.isAvailable,
-//        let local = try? await AppleOnDeviceReceipt.parse(text: text, storeHint: store) {
-//         return local.lines.map(adapt)          // mark the scan as on-device in the UI
-//     }
-//     return fallbackParse(text)                 // regex, unchanged
-//
-// Keep `fallbackParse`. Devices without Apple Intelligence still need it, and it
-// costs nothing to leave in place.
-//
-// Surface the source in the review sheet the same way AIInventoryScan.swift
-// surfaces `usedOnDeviceFallback` — users notice when results change quality and
-// deserve to know why.
-//
-// MARK: - Verification
-//
-// Brace/paren balance checked programmatically; API surface matches the
-// framework usage already proven in AppleOnDeviceAI.swift in this app.
-//
-// NOT COMPILED and NOT exercised on hardware. Real test: on an Apple
-// Intelligence-capable device, put it in Airplane Mode, scan a real grocery
-// receipt, and confirm the item list is materially better than what
-// `fallbackParse` produces for the same photo. Long receipts are the case to
-// check — the chunking path is where a bug would hide.

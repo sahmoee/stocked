@@ -522,8 +522,7 @@ nonisolated enum QAFeatureCoverage {
 
   static func isOpenBlocker(blocker: Bool, verdict: String) -> Bool { blocker && verdict != "pass" && verdict != "resolved" }
   static func requiresRetest(id: String, storedDefinition: String?, currentDefinition: String)
-    -> Bool
-  {
+    -> Bool {
     if let storedDefinition { return storedDefinition != currentDefinition }
     return ["QA-01-02", "QA-01-03", "QA-16-01", "QA-16-09", "QA-18-07"].contains(id)
   }

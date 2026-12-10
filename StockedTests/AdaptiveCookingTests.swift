@@ -35,6 +35,87 @@ final class AdaptiveCookingTests: XCTestCase {
         XCTAssertEqual(mixed.missingNames, ["stock"], "Shopping adds only known missing items")
     }
 
+    func testCookNowRejectsAllergenInConfirmedSwapAndCanOfferSafeAlternative() {
+        var recipe = UserRecipe(title: "Oat porridge")
+        recipe.ingredients = [.init(name: "oat milk", amount: "1 cup")]
+        let engine = CookNowEngine(
+            recipes: [recipe], inStockNames: ["almond milk", "rice milk"], allergens: ["almond"],
+            confirmedSubstitutions: [CookNowEngine.substitutionKey(ingredient: "oat milk", substitute: "almond milk")])
+        let unsafeOnly = engine.classify(recipe) { _ in ["almond milk"] }
+        XCTAssertEqual(unsafeOnly.readiness, .missingOne)
+        XCTAssertFalse(unsafeOnly.canShowReadyWithoutPlanChanges)
+        let nextSafe = engine.classify(recipe) { _ in ["almond milk", "rice milk"] }
+        XCTAssertEqual(nextSafe.readiness, .swapNeedsReview)
+        XCTAssertEqual(nextSafe.resolutions.first?.status, .substituteNeedsReview(suggestion: "rice milk"))
+    }
+
+    func testCookNowRejectsAllergenFromIngredientNotesEvenAfterKitchenOverride() {
+        var recipe = UserRecipe(title: "Roasted carrots")
+        recipe.ingredients = [.init(name: "carrots", amount: "2", notes: "brush with butter")]
+        let engine = CookNowEngine(
+            recipes: [recipe], inStockNames: ["carrots"], allergens: ["butter"], overrides: ["carrots": .enough])
+        XCTAssertEqual(engine.classify(recipe) { _ in [] }.readiness, .excluded)
+    }
+
+    func testCookNowDoesNotSpendTheSameInventoryTwice() {
+        var recipe = UserRecipe(title: "Roasted carrots")
+        recipe.ingredients = [
+            .init(name: "carrots", amount: "2", quantity: 2),
+            .init(name: "carrots", amount: "2", quantity: 2)
+        ]
+        let inventory = [LocalInventoryItem(name: "carrots", quantity: 3)]
+        let engine = CookNowEngine(recipes: [recipe], inStockNames: ["carrots"], quantityInventory: inventory)
+        let row = engine.classify(recipe) { _ in [] }
+        XCTAssertEqual(row.readiness, .missingOne)
+        XCTAssertEqual(row.resolutions.last?.measuredShortfall, "1")
+        XCTAssertTrue(row.availabilityGapsSummary.contains("(1)"))
+        XCTAssertFalse(row.canShowReadyWithoutPlanChanges)
+    }
+
+    func testCookNowIncompatiblePantryQuantityIsNotReadyWithoutKitchenConfirmation() {
+        var recipe = UserRecipe(title: "Tomato soup")
+        recipe.ingredients = [.init(name: "tomatoes", amount: "1 cup", quantity: 1, unit: "cup")]
+        let inventory = [LocalInventoryItem(name: "tomatoes", quantity: 2)]
+        let engine = CookNowEngine(recipes: [recipe], inStockNames: ["tomatoes"], quantityInventory: inventory)
+        let row = engine.classify(recipe) { _ in [] }
+        XCTAssertEqual(row.resolutions.first?.status, .unconfirmed)
+        XCTAssertNil(row.resolutions.first?.measuredShortfall)
+        XCTAssertFalse(row.canShowReadyWithoutPlanChanges)
+
+        let checked = CookNowEngine(recipes: [recipe], inStockNames: ["tomatoes"],
+                                    overrides: ["tomatoes": .enough], quantityInventory: inventory)
+        XCTAssertTrue(checked.classify(recipe) { _ in [] }.canShowReadyWithoutPlanChanges)
+    }
+
+    func testCookNowRejectsExpiredSwapEvenIfResolverAndSessionStillListIt() {
+        var recipe = UserRecipe(title: "Oat porridge")
+        recipe.ingredients = [.init(name: "oat milk", amount: "1 cup")]
+        var expired = LocalInventoryItem(name: "rice milk")
+        expired.expirationDate = Date(timeIntervalSince1970: 0)
+        let inventory = [expired]
+        let engine = CookNowEngine(recipes: [recipe], inStockNames: ["rice milk"],
+            confirmedSubstitutions: [CookNowEngine.substitutionKey(ingredient: "oat milk", substitute: "rice milk")],
+            quantityInventory: inventory)
+        XCTAssertEqual(engine.classify(recipe) { _ in ["rice milk"] }.readiness, .missingOne)
+    }
+
+    func testCookNowMetricOnlyCountsReadyRowsAndPreservesClosestMatches() {
+        let recipe = UserRecipe(title: "Soup")
+        let ready = ClassifiedRecipe(recipe: recipe, readiness: .exact,
+                                     resolutions: [.init(name: "stock", amount: "1 cup", status: .inStock)])
+        var reserved = ready
+        reserved.usesReserved = ["stock"]
+        let near = ClassifiedRecipe(recipe: recipe, readiness: .missingOne,
+                                    resolutions: [.init(name: "stock", amount: "1 cup", status: .missing)])
+        let review = ClassifiedRecipe(recipe: recipe, readiness: .swapNeedsReview,
+            resolutions: [.init(name: "stock", amount: "1 cup", status: .substituteNeedsReview(suggestion: "water"))])
+        let excluded = ClassifiedRecipe(recipe: recipe, readiness: .excluded, resolutions: near.resolutions)
+        let metrics = CookNowEngine.metrics(from: [ready, reserved, near, review, excluded])
+        XCTAssertEqual(metrics.readyNowTotal, 1)
+        XCTAssertEqual(metrics.almostReady, 2)
+        XCTAssertEqual(metrics.readyWithinTwo, 1)
+    }
+
     // MARK: - SideSuggestionEngine
 
     func testSideSuggestionsRespectRemainingWindow() {

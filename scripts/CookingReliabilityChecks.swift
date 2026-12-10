@@ -11,6 +11,8 @@ import Foundation
             ("Wait ½ hour", 1800), ("Wait 1 1/2 hours", 5400), ("Wait 1/4 hour", 900),
             ("Wait ⅓ hour", 1200), ("Wait 2¾ minutes", 165), ("Wait half hour", 1800),
             ("Bake 10–15 minutes", 900), ("Bake 10 to 15 minutes", 900),
+            ("Bake 10-12½ minutes", 750), ("Simmer 1 to 1 1/2 hours", 5400),
+            ("Rest 1/4 to 1/2 hour", 1800), ("Rest quarter to half hour", 1800),
             ("Bake 30 minutes, cool 10 minutes", 1800), ("Cook 1 hour then rest 30 minutes", 3600),
             ("Wait 1 minute and 5 seconds", 65), ("Wait 45 seconds", 45),
             ("Bake at 350 degrees for 20 min", 1200), ("Cook 0 minutes", nil),

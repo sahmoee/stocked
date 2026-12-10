@@ -3,6 +3,14 @@
 // Foundation-only so it compiles cleanly in the widget extension.
 import Foundation
 
+/// Shared numeric colors keep the iPhone canvas and its system widgets in sync.
+nonisolated enum StockedLightCanvas {
+    static let pastel: UInt32 = 0xFDF7EF
+    static let tan: UInt32 = 0xF0E4D3
+    static let pastelSurface: UInt32 = 0xFFFBF6
+    static let tanSurface: UInt32 = 0xF9F0E5
+}
+
 /// A tiny, codable summary the main app writes to the shared App Group container and the
 /// widget reads. Keep it small — widgets get a limited memory budget.
 nonisolated struct StockedWidgetSnapshot: Codable, Sendable {

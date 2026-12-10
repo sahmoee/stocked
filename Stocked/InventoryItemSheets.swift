@@ -8,11 +8,53 @@ import Combine
 import PhotosUI
 import os
 
+@MainActor
+func performInventoryConsumption(store: GuestDataStore, id: UUID, finishAll: Bool) {
+    guard let undo = store.consumeInventory(id: id, finishAll: finishAll) else { return }
+    let name = undo.before.name.displayNormalized
+    ToastCenter.shared.undo(finishAll ? "Finished \(name)" : "Used one \(name)",
+                            duration: StockedUI.pantryConsumptionUndoDuration) {
+        if !store.undoInventoryConsumption(undo) {
+            ToastCenter.shared.info("Item or shopping list changed. Your newer changes were kept.")
+        }
+    }
+}
+
+private struct InventoryEditorUndoSurface: ViewModifier {
+    let isPresentedSheet: Bool
+    func body(content: Content) -> some View {
+        if isPresentedSheet { content.stockedToasts(bottomInset: 8) }
+        else { content }
+    }
+}
+
+private struct ManualInventoryBrandField: View {
+    @Environment(AppSession.self) private var session
+    @Binding var brand: String
+    let identifier: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Brand (Optional)")
+                .scaledFont(12, weight: .semibold)
+                .foregroundStyle(session.themeSecondaryText)
+            TextField("Brand name", text: $brand,
+                      prompt: Text("Brand name").foregroundColor(session.themeSecondaryText))
+                .scaledFont(15)
+                .foregroundStyle(session.themeTextColor)
+                .padding(.horizontal, 14).padding(.vertical, 11)
+                .stockedPastelCard(radius: StockedUI.cornerRadiusMd)
+                .accessibilityIdentifier(identifier)
+        }
+    }
+}
+
 struct EditItemSheet: View {
     @Environment(AppSession.self) var session
     @Environment(\.dismiss) var dismiss
     @Environment(\.stockedMotion) private var motion
     var item: LocalInventoryItem
+    let onClose: (() -> Void)?
     @State private var originalItem: LocalInventoryItem
     @State private var level:       Double
     @State private var zone:        String
@@ -28,14 +70,16 @@ struct EditItemSheet: View {
     @State private var subZone:     String
     @State private var showPhotoPicker = false
     @State private var editedName:    String
+    @State private var editedBrand: String
     @State private var isEditingName: Bool = false
     @FocusState private var nameFieldFocused: Bool
 
     let zones = ["Fridge","Freezer","Pantry","Staples"]
     let commonUnits = ["items","g","kg","ml","L","oz","lb","bag","box","pack","can","jar","bottle","bunch","dozen"]
 
-    init(item: LocalInventoryItem) {
+    init(item: LocalInventoryItem, onClose: (() -> Void)? = nil) {
         self.item = item
+        self.onClose = onClose
         _originalItem = State(initialValue: item)
         _level     = State(initialValue: InventoryFormPolicy.editableFillLevel(item.level))
         _zone      = State(initialValue: item.zone)
@@ -50,6 +94,11 @@ struct EditItemSheet: View {
         _category   = State(initialValue: item.customCategory ?? "")
         _subZone    = State(initialValue: item.subZone ?? "")
         _editedName = State(initialValue: item.name.displayNormalized)
+        _editedBrand = State(initialValue: item.brand ?? "")
+    }
+
+    private func close() {
+        if let onClose { onClose() } else { dismiss() }
     }
 
     private var subZonePlaceholder: String {
@@ -58,6 +107,88 @@ struct EditItemSheet: View {
         case "Freezer": return "e.g. Top drawer, Door bin"
         case "Pantry":  return "e.g. Top shelf, Spice rack"
         default:         return "e.g. Cabinet, Counter"
+        }
+    }
+
+    private var liveItem: LocalInventoryItem? {
+        let store = session.guestStore
+        return store.inventoryIndex(of: item.id).map { store.inventoryItems[$0] }
+    }
+
+    private var hasDraftAmount: Bool {
+        qty != InventoryFormPolicy.editableQuantity(originalItem.quantity)
+            || level != InventoryFormPolicy.editableFillLevel(originalItem.level)
+    }
+
+    private var canUseOne: Bool {
+        guard let liveItem, HouseholdSync.shared.can(.inventoryEdit) else { return false }
+        return InventoryFormPolicy.consumption(quantity: liveItem.quantity, level: liveItem.level,
+                                               finishAll: false) != nil
+    }
+
+    private var savedStockLabel: String {
+        guard let liveItem else { return String(localized: "No longer in inventory") }
+        guard InventoryFormPolicy.consumption(quantity: liveItem.quantity, level: liveItem.level,
+                                              finishAll: false) != nil else {
+            return String(localized: "Out of stock")
+        }
+        return String(localized: "\(liveItem.quantity) in stock")
+    }
+
+    private func reconcileLiveAmount(_ live: LocalInventoryItem?) {
+        guard let live else { return }
+        // The quick action (and its Undo) changes the saved row immediately.
+        // Keep unrelated field drafts and never replace a manually edited amount.
+        let rebasedQuantity = InventoryFormPolicy.rebasingUntouchedDraft(
+            live: InventoryFormPolicy.editableQuantity(live.quantity),
+            initial: InventoryFormPolicy.editableQuantity(originalItem.quantity), draft: qty)
+        if qty != rebasedQuantity.draft { qty = rebasedQuantity.draft }
+        if originalItem.quantity != rebasedQuantity.initial { originalItem.quantity = rebasedQuantity.initial }
+        let rebasedLevel = InventoryFormPolicy.rebasingUntouchedDraft(
+            live: InventoryFormPolicy.editableFillLevel(live.level),
+            initial: InventoryFormPolicy.editableFillLevel(originalItem.level), draft: level)
+        if level != rebasedLevel.draft { level = rebasedLevel.draft }
+        if originalItem.level != rebasedLevel.initial { originalItem.level = rebasedLevel.initial }
+    }
+
+    private var useOneControl: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Button {
+                guard !hasDraftAmount, canUseOne else { return }
+                performInventoryConsumption(store: session.guestStore, id: item.id, finishAll: false)
+                reconcileLiveAmount(liveItem)
+            } label: {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        Label("Use one", systemImage: "minus.circle")
+                        Spacer(minLength: 4)
+                        Text(savedStockLabel).foregroundStyle(session.themeSecondaryText)
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Label("Use one", systemImage: "minus.circle")
+                        Text(savedStockLabel).foregroundStyle(session.themeSecondaryText)
+                    }
+                }
+                .scaledFont(15, weight: .semibold)
+                .padding(.horizontal, 12)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
+                .stockedPastelCard(radius: StockedUI.cornerRadiusSm,
+                                   elevation: canUseOne && !hasDraftAmount ? .action : .flat)
+            }
+            .buttonStyle(StockedTactileButtonStyle())
+            .foregroundStyle(session.themeTextColor)
+            .opacity(!canUseOne || hasDraftAmount ? 0.55 : 1)
+            .disabled(!canUseOne || hasDraftAmount)
+            .accessibilityIdentifier("inventory.editor.useOne")
+            .accessibilityLabel("Use one")
+            .accessibilityValue(Text(savedStockLabel))
+            .accessibilityHint("Updates inventory immediately. You can undo it.")
+            if hasDraftAmount {
+                Text("Save your quantity or fill-level edit before using one.")
+                    .scaledFont(12)
+                    .foregroundStyle(session.themeSecondaryText)
+            }
         }
     }
 
@@ -118,19 +249,21 @@ struct EditItemSheet: View {
                         .padding(.horizontal, 20).padding(.bottom, 16)
                     }
 
+                    useOneControl
+                        .padding(.horizontal, 20).padding(.bottom, 16)
+
+                    ManualInventoryBrandField(brand: $editedBrand, identifier: "inventory.edit.brand")
+                        .disabled(!HouseholdSync.shared.myCanEdit)
+                        .padding(.horizontal, 20).padding(.bottom, 14)
+
                     // Brand & price from the grocery catalog — hidden until data loads.
                     BrandPriceView(itemName: editedName, compact: false)
                         .padding(.horizontal, 20).padding(.bottom, 14)
 
-                    if item.brand != nil || item.nutrition != nil || !(item.productLabels ?? []).isEmpty {
+                    if item.barcode != nil || item.nutrition != nil || !(item.productLabels ?? []).isEmpty {
                         VStack(alignment: .leading, spacing: 10) {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
-                                    if let brand = item.brand, !brand.isEmpty {
-                                        Text(brand)
-                                            .scaledFont(13, weight: .semibold)
-                                            .foregroundStyle(session.themeTextColor)
-                                    }
                                     if let source = item.nutritionSource, !source.isEmpty {
                                         Text("Nutrition from \(source)")
                                             .scaledFont(10.5)
@@ -227,7 +360,7 @@ struct EditItemSheet: View {
                             }.buttonStyle(.plain)
                             .stockedIconButton("Raise minimum stock")
                             Spacer()
-                            Text(par > 0 ? "Auto-added to your list when you drop below \(par)." : "Set a minimum to auto-reorder this item.")
+                            Text(par > 0 ? "Below \(par), Grocery suggests restocking for you to review. This minimum stays on this device. If automatic adding of missing items is on, an item that runs out completely is still added for you." : "Set a minimum to get a restock suggestion to review. It stays on this device.")
                                 .scaledFont(11)
                                 .foregroundStyle(session.themeSecondaryText)
                                 .multilineTextAlignment(.trailing)
@@ -276,6 +409,12 @@ struct EditItemSheet: View {
                 }
             }
         }
+        .onChange(of: liveItem, initial: true) { _, live in
+            reconcileLiveAmount(live)
+        }
+        // A presented editor has a separate SwiftUI surface. Keep its Undo above
+        // the sheet; the inline iPad inspector already uses the root toast host.
+        .modifier(InventoryEditorUndoSurface(isPresentedSheet: onClose == nil))
         .presentationDetents([.large]).presentationDragIndicator(.hidden)
         .stockedPresentationSurface(width: .form, canvasColor: session.inventoryCanvas)
     }
@@ -320,7 +459,7 @@ struct EditItemSheet: View {
             }
         }
         .padding(.horizontal, 20).padding(.bottom, 20)
-        .sheet(isPresented: $showPhotoPicker) {
+        .stockedSheet(isPresented: $showPhotoPicker) {
             ItemPhotoPicker(imageData: $imageData)
         }
     }
@@ -438,6 +577,14 @@ struct EditItemSheet: View {
                         updated.name = InventoryFormPolicy.mergeDraft(live: updated.name,
                             initial: initial.name.displayNormalized, draft: finalName)
                     }
+                    let brand = InventoryFormPolicy.normalizedBrand(editedBrand)
+                    if brand != InventoryFormPolicy.normalizedBrand(initial.brand) {
+                        updated.brand = brand
+                        var provenance = updated.fieldProvenance ?? [:]
+                        provenance["brand"] = FieldProvenance(sourceID: InventoryFormPolicy.manualBrandSourceID,
+                            sourceName: "Brand entered by you", badge: .userAdded)
+                        updated.fieldProvenance = provenance
+                    }
                     updated.level = InventoryFormPolicy.mergeDraft(live: updated.level,
                         initial: InventoryFormPolicy.editableFillLevel(initial.level), draft: level)
                     updated.storageCategory = InventoryFormPolicy.mergeDraft(live: updated.storageCategory,
@@ -475,7 +622,7 @@ struct EditItemSheet: View {
                     ToastCenter.shared.warning("This item was removed from your kitchen. Close this sheet to refresh.")
                     return
                 }
-                dismiss()
+                close()
             } label: {
                 Text("Save Changes")
                     .scaledFont(16, weight: .semibold, design: .serif)
@@ -499,7 +646,7 @@ struct EditItemSheet: View {
                     // Restore exact quantities/photos/provenance; restock merging would alter them.
                     store.inventoryItems.append(removed)
                 }
-                dismiss()
+                close()
             } label: {
                 Text("Remove Item")
                     .scaledFont(14).foregroundStyle(Color.stockedErrorInk)
@@ -518,6 +665,7 @@ struct AddItemSheet: View {
     // the system dismiss is a no-op. Prefer the overlay's close (same fix as the scanners).
     @Environment(\.stockedDismiss) var stockedDismiss
     @Environment(\.stockedMotion) private var motion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     private func close() { if let stockedDismiss { stockedDismiss() } else { dismiss() } }
 
     var defaultZone: String = "Fridge"
@@ -527,6 +675,7 @@ struct AddItemSheet: View {
 
     // Step 1
     @State private var itemName:       String = ""
+    @State private var itemBrand = ""
     @State private var nameTouched:    Bool   = false   // inline validation (#9)
     @State private var zone:           String
     @State private var zoneManuallySelected = false
@@ -567,6 +716,7 @@ struct AddItemSheet: View {
     @State private var showDuplicateAlert = false
     /// True when the duplicate alert came from the one-step "Add" button (save on confirm).
     @State private var quickAddPending = false
+    @State private var isSavingItem = false
     // UPC fallback — name provided by user after failed barcode scan
     var upcFallbackName: String? = nil
 
@@ -607,95 +757,49 @@ struct AddItemSheet: View {
                 Capsule().fill(Color.stockedCharcoal.opacity(0.2))
                     .frame(width: 40, height: 4).padding(.top, 12).padding(.bottom, 4)
 
-                // ── Header ──────────────────────────────────────────────
-                InventoryEditorialHeading(title: "Add to your kitchen", subtitle: "A few details now. An organized kitchen later.", artwork: 4)
-                    .padding(.horizontal, 20)
-                VStack(spacing: 10) {
-                HStack {
+                HStack(spacing: 8) {
                     Text("Add Item")
                         .scaledFont(22, weight: .bold, design: .serif)
                         .foregroundStyle(session.themeTextColor)
-                    Spacer()
+                        .accessibilityAddTraits(.isHeader)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
                     Button {
-                        if !name.isEmpty { confirmDiscard = true } else { close() }
+                        if !name.isEmpty || InventoryFormPolicy.normalizedBrand(itemBrand) != nil {
+                            confirmDiscard = true
+                        } else {
+                            close()
+                        }
                     } label: {
                         Image(systemName: "xmark")
                             .scaledFont(16, weight: .semibold)
                             .foregroundStyle(session.themeTextColor)
                             .frame(width: 44, height: 44)
-                    }.buttonStyle(.plain).accessibilityLabel("Close add item")
-                }
-                HStack(spacing: 10) {
-                    Button { activeAddSheet = .scanBarcode } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "barcode.viewfinder").scaledFont(12, weight: .semibold)
-                            Text("Scan")
-                        }
-                        .scaledFont(13, weight: .semibold)
-                        .foregroundStyle(session.themeTextColor)
-                        .padding(.horizontal, 14).padding(.vertical, 11)
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                        .background(session.isDarkMode ? Color.darkSurface : Color.stockedWhite.opacity(0.6))
-                        .clipShape(Capsule())
-                    }.buttonStyle(.plain)
-                    Button { activeAddSheet = .browse } label: {
-                        Text("Browse")
-                            .scaledFont(13, weight: .semibold)
-                            .foregroundStyle(Color.stockedWhite)
-                            .padding(.horizontal, 14).padding(.vertical, 11)
-                            .frame(maxWidth: .infinity, minHeight: 44)
-                            .background(Color.stockedCharcoal)
-                            .clipShape(Capsule())
-                    }.buttonStyle(.plain)
-                }
-                }
-                .padding(.horizontal, 20).padding(.vertical, 12)
-
-                // ── Step indicator ──────────────────────────────────────
-                HStack(spacing: 8) {
-                    ForEach(1...3, id: \.self) { s in
-                        HStack(spacing: 6) {
-                            Circle()
-                                .fill(s <= step ? session.inventoryGold : session.themeTextColor.opacity(0.15))
-                                .frame(width: 22, height: 22)
-                                .overlay(
-                                    Text("\(s)").scaledFont(11, weight: .bold)
-                                        .foregroundStyle(s <= step
-                                            ? (session.isDarkMode ? Color.stockedCharcoal : .stockedWhite)
-                                            : session.themeSecondaryText)
-                                )
-                            if s < 3 {
-                                Rectangle().fill(session.inventoryGold.opacity(s < step ? 0.6 : 0.25))
-                                    .frame(height: 1).frame(maxWidth: 40)
-                            }
-                        }
+                            .contentShape(Rectangle())
                     }
-                    Spacer()
-                    Text(stepLabel).scaledFont(12).foregroundStyle(session.themeSecondaryText)
-                        .fixedSize(horizontal: false, vertical: true)
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Close add item")
                 }
-                .padding(.horizontal, 20).padding(.bottom, 16)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Step \(step) of 3. \(stepLabel)")
-
-                Divider()
+                .padding(.horizontal, 20)
 
                 ScrollView(showsIndicators: false) {
-                    VStack(spacing: 20) {
+                    VStack(spacing: 14) {
+                        entryControls
                         switch step {
                         case 1:  stepOneContent
                         case 2:  stepTwoContent
                         default: stepThreeContent
                         }
                     }
-                    .padding(.top, 20).padding(.bottom, 40)
+                    .padding(.top, 6).padding(.bottom, 24)
                 }
             }
             }
         }
         .presentationDetents([.large])
         .presentationDragIndicator(.hidden)
-        .stockedPresentationSurface(width: .form, canvasColor: session.inventoryCanvas)
+        .stockedPresentationSurface(width: .form, canvasColor: session.themeCardColor)
+        .presentationBackground(session.themeCardColor)
         .interactiveDismissDisabled(!name.isEmpty)
         .confirmationDialog("Discard this item?", isPresented: $confirmDiscard, titleVisibility: .visible) {
             Button("Discard draft", role: .destructive) { close() }
@@ -703,7 +807,7 @@ struct AddItemSheet: View {
         }
         .dismissKeyboardOnTap()
         .keyboardDoneToolbar()
-        .sheet(item: $activeAddSheet) { sheet in
+        .stockedSheet(item: $activeAddSheet) { sheet in
             switch sheet {
             case .browse:
                 IngredientBrowserSheet(defaultZone: zone).environment(session)
@@ -720,7 +824,7 @@ struct AddItemSheet: View {
         }
         .animation(StockedMotion.ui(.navigation), value: step)
         // Overlay tap/swipe must not silently throw away a half-filled item.
-        .onChange(of: name.isEmpty, initial: true) { _, empty in
+        .onChange(of: name.isEmpty && InventoryFormPolicy.normalizedBrand(itemBrand) == nil, initial: true) { _, empty in
             OverlayDismissGuard.shared.interceptor = empty ? nil : { [confirm = $confirmDiscard] in
                 confirm.wrappedValue = true
             }
@@ -728,9 +832,65 @@ struct AddItemSheet: View {
         .onDisappear { OverlayDismissGuard.shared.interceptor = nil }
     }
 
+    private var entryControls: some View {
+        let actionLayout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 8))
+        return VStack(alignment: .leading, spacing: 10) {
+            actionLayout {
+                entryAction("Scan", icon: "barcode.viewfinder") { activeAddSheet = .scanBarcode }
+                entryAction("Browse", icon: "list.bullet") { activeAddSheet = .browse }
+            }
+            VStack(alignment: .leading, spacing: 5) {
+                Text("Step \(step) of 3 · \(stepLabel)")
+                    .scaledFont(12, weight: .semibold)
+                    .foregroundStyle(session.themeSecondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+                ProgressView(value: Double(step), total: 3)
+                    .tint(session.inventoryGold)
+                    .accessibilityHidden(true)
+            }
+        }
+        .padding(.horizontal, 20)
+    }
+
+    private func entryAction(_ title: LocalizedStringKey, icon: String,
+                             action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: icon)
+                .scaledFont(13, weight: .semibold)
+                .foregroundStyle(session.themeTextColor)
+                .padding(.horizontal, 10).padding(.vertical, 6)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .stockedPastelCard(radius: 12)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func entryField<Content: View>(invalid: Bool = false,
+                                           @ViewBuilder content: () -> Content) -> some View {
+        content()
+            // This sheet owns the field surface; the app-wide style would add a second one.
+            .textFieldStyle(.plain)
+            .scaledFont(16)
+            .foregroundStyle(session.themeTextColor)
+            .tint(session.accentColor)
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .stockedPastelCard(radius: 12)
+            .overlay {
+                if invalid {
+                    RoundedRectangle(cornerRadius: 12)
+                        .strokeBorder(session.themeContrastAccent, lineWidth: 1.5)
+                        .allowsHitTesting(false)
+                }
+            }
+    }
+
     private var stepLabel: String {
         switch step {
-        case 1: return "Required fields"
+        case 1: return "Item details"
         case 2: return "Size details (optional)"
         default: return "Expiration (optional)"
         }
@@ -738,18 +898,18 @@ struct AddItemSheet: View {
 
     // MARK: - Step 1: Basic Info
     private var stepOneContent: some View {
-        VStack(spacing: 20) {
-            // Item name
-            VStack(alignment: .leading, spacing: 10) {
-                Text("ITEM NAME")
-                    .scaledFont(10, weight: .bold).tracking(1)
+        VStack(spacing: 14) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Item name")
+                    .scaledFont(12, weight: .semibold)
                     .foregroundStyle(session.themeSecondaryText)
-                VStack(alignment: .leading, spacing: 0) {
+                    .accessibilityHidden(true)
+                entryField(invalid: showNameError) {
                     FoodPredictiveTextField(
                         placeholder: "Item name",
                         text: $itemName,
                         onCommit: {},
-                    onSelect: { selected in
+                        onSelect: { selected in
                             // Auto-classify zone when user picks a suggestion
                             let suggested = ZoneClassifier.classify(selected).rawValue
                             motion.animate(.selection, intent: .spatial) {
@@ -758,7 +918,6 @@ struct AddItemSheet: View {
                             }
                         }
                     )
-                    .scaledFont(16).foregroundStyle(session.themeTextColor)
                     .onChange(of: itemName) { _, name in
                         synchronizeEntryDefaults()
                         if !name.isEmpty { nameTouched = true }
@@ -772,13 +931,6 @@ struct AddItemSheet: View {
                         }
                     }
                 }
-                .padding(14)
-                .background(session.isDarkMode ? Color.darkSurface : Color.stockedWhite.opacity(0.5))
-                .clipShape(RoundedRectangle(cornerRadius: StockedUI.cornerRadiusMd))
-                .overlay(
-                    RoundedRectangle(cornerRadius: StockedUI.cornerRadiusMd)
-                        .stroke(showNameError ? Color.stockedGold : Color.clear, lineWidth: 1.5)
-                )
                 // Inline validation message — appears only once the user has typed then cleared
                 // it, explaining why Continue is disabled instead of a dead button (#9).
                 if showNameError {
@@ -794,10 +946,24 @@ struct AddItemSheet: View {
             }.padding(.horizontal, 20)
             .animation(StockedMotion.ui(.standard, intent: .opacity), value: showNameError)
 
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Brand (optional)")
+                    .scaledFont(12, weight: .semibold)
+                    .foregroundStyle(session.themeSecondaryText)
+                    .accessibilityHidden(true)
+                entryField {
+                    TextField("Brand name", text: $itemBrand,
+                              prompt: Text("Brand name").foregroundColor(session.themeSecondaryText))
+                        .accessibilityLabel("Brand, optional")
+                        .accessibilityIdentifier("inventory.add.brand")
+                }
+            }
+            .padding(.horizontal, 20)
+
             // Zone tabs
             VStack(alignment: .leading, spacing: 8) {
-                Text("STORED IN")
-                    .scaledFont(10, weight: .bold).tracking(1)
+                Text("Stored in")
+                    .scaledFont(12, weight: .semibold)
                     .foregroundStyle(session.themeSecondaryText)
                 InventoryStoragePicker(selection: $zone) { zoneManuallySelected = true }
             }.padding(.horizontal, 20)
@@ -1181,6 +1347,17 @@ struct AddItemSheet: View {
     }
 
     private func saveItem() {
+        guard !isSavingItem else { return }
+        let store = session.guestStore
+        let household = HouseholdSync.shared
+        guard household.myCanAdd else {
+            ToastCenter.shared.warning("Your household access level doesn't allow adding items.")
+            return
+        }
+        guard store.hasCompletedInitialHydration else {
+            ToastCenter.shared.warning("Your kitchen is still loading. Try again in a moment.")
+            return
+        }
         synchronizeEntryDefaults()
         guard let draft = GroceryEntryPolicy.draft(itemName) else {
             ToastCenter.shared.warning("Enter an item with a valid quantity.")
@@ -1204,6 +1381,7 @@ struct AddItemSheet: View {
             sizeAmount: hasAmount ? totalUnits : savedAmount,
             sizeUnit: savedUnit
         )
+        item.brand = InventoryFormPolicy.normalizedBrand(itemBrand)
         item.expirationDate   = hasExpiry ? expiryDate : nil
         if hasExpiry {
             let estimated = expiryDate == seededExpiry
@@ -1214,7 +1392,8 @@ struct AddItemSheet: View {
         }
         item.subZone = savedSubZone
         item.storePurchasedAt = session.preferredStore
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        isSavingItem = true
+        let pendingBefore = Set(household.pendingOps.map(\.id))
         var proposal = InventoryProposalBatch.reviewableAdd(
             item: item,
             origin: .manual,
@@ -1222,10 +1401,14 @@ struct AddItemSheet: View {
             badge: .userAdded,
             reason: "Added manually"
         )
+        if item.brand != nil {
+            proposal.fieldProvenance[.brand] = FieldProvenance(sourceID: InventoryFormPolicy.manualBrandSourceID,
+                sourceName: "Brand entered by you", badge: .userAdded)
+        }
         if let expirySource = item.fieldProvenance?["expiry"] {
             proposal.fieldProvenance[.expiry] = expirySource
         }
-        session.guestStore.applyProposalBatch(
+        let result = store.applyProposalBatch(
             InventoryProposalBatch(
                 origin: .manual,
                 title: "Add \(name)",
@@ -1235,19 +1418,40 @@ struct AddItemSheet: View {
             brandPreferences: session.guestStore.cookingProfile.brandPreferences,
             retailerID: GroceryKnowledgeBase.retailer(matching: session.preferredStore)?.id
         )
+        guard result.appliedCount > 0, !result.changedItemIDs.isEmpty else {
+            isSavingItem = false
+            ToastCenter.shared.warning("The item wasn't added. Your draft is still here.")
+            return
+        }
+        let pendingForAdd = Set(household.pendingOps.compactMap { operation -> UUID? in
+            guard operation.entityType == .inventoryItem,
+                  result.changedItemIDs.contains(operation.entityID),
+                  !pendingBefore.contains(operation.id) else { return nil }
+            return operation.id
+        })
         GroceryUsuals.shared.recordInventoryDefaults(name: name, container: item.containerType, zone: zone,
             sizeAmount: item.sizeAmount, sizeUnit: item.sizeUnit, subZone: item.subZone)
         UsageMetrics.shared.record(.itemAddedManual)
         // Crowd DB — opt-in anonymized report of item facts (fire and forget).
         let rn = name, rc = zone, ru = sizeUnit, rct = item.containerType, rq = Double(quantity)
         Task { await CrowdDB.report(items: [(name: rn, category: rc, unit: ru, container: rct, quantity: rq)]) }
-        ToastCenter.shared.success("Added \(name) to \(zone)")
         close()
+        ToastCenter.shared.itemAdded("Added \(name) to \(zone) on this device",
+                                     pendingOperationIDs: pendingForAdd) {
+            let beforeUndo = store.inventoryItems
+            guard let undoID = result.undoEntryID,
+                  AppUndoJournal.shared.undo(id: undoID),
+                  store.inventoryItems != beforeUndo else {
+                ToastCenter.shared.warning("This addition couldn't be undone. Your current items were kept.")
+                return
+            }
+        }
     }
 
     /// Gold "Add to <zone>" button shared by step 1 and step 3.
     private func addButton(enabled: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        let enabled = enabled && !isSavingItem
+        return Button(action: action) {
             Text("Add to \(zone)")
                 .scaledFont(16, weight: .bold, design: .serif)
                 .foregroundStyle(enabled ? Color.stockedWhite : Color.stockedWhite.opacity(0.7))
@@ -1447,7 +1651,7 @@ struct IngredientBrowserSheet: View {
             }
         }
         .stockedPresentationSurface(width: .form, canvasColor: session.inventoryCanvas)
-        .sheet(item: $detailEntry) { entry in
+        .stockedSheet(item: $detailEntry) { entry in
             ItemDetailPopup(
                 entry: entry, qty: $detailQty, unit: $detailUnit,
                 note: $detailNote, hasExpiry: $detailHasExpiry, expiry: $detailExpiry,

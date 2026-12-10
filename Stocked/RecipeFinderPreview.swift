@@ -35,7 +35,7 @@ struct RecipeFinderPreview: View {
                     if hit.record.required > 0 {
                         VStack(alignment: .leading, spacing: 8) {
                             Label("Your kitchen", systemImage: "refrigerator").font(.stocked(.headline))
-                            Text("You have \(hit.record.have) of \(hit.record.required) ingredients")
+                            Text("Enough on hand for \(hit.record.confirmedHave) of \(hit.record.required) ingredients")
                             if hit.record.missing > 0 { Text("Missing \(hit.record.missing) ingredients") }
                             if hit.record.uncertain > 0 { Text("Check \(hit.record.uncertain) quantities before cooking.") }
                         }.font(.stocked(.body)).padding(16)
@@ -57,10 +57,10 @@ struct RecipeFinderPreview: View {
             .background(session.themeBgColor).foregroundStyle(session.themeTextColor)
             .navigationTitle("Recipe preview").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Close", systemImage: "xmark") { dismiss() } } }
-            .sheet(isPresented: $showBrowser) {
+            .stockedSheet(isPresented: $showBrowser) {
                 if let url = RecipeBrowserPolicy.url(hit.recipe.sourceURL ?? "") { RecipeBrowserView(initialURL: url) }
             }
-            .sheet(item: $draft, onDismiss: { if imported != nil { showImported = true } }) { draft in
+            .stockedSheet(item: $draft, onDismiss: { if imported != nil { showImported = true } }) { draft in
                 CreateRecipeView(prefill: draft.form, prefillSource: hit.recipe.sourceName ?? "Original publisher",
                                  allowAIStructuring: false, onSaved: { imported = $0; AppAnalytics.shared.log(.recipeImported) })
                     .environment(session)

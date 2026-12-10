@@ -191,7 +191,7 @@ struct LeftoversView: View {
             }
         }
         .stockedScreen()
-        .sheet(isPresented: $showAdd) { AddLeftoverSheet() }
+        .stockedSheet(isPresented: $showAdd) { AddLeftoverSheet() }
     }
 
     private func status(_ e: LeftoverEntry) -> String {

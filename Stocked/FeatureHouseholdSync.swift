@@ -60,13 +60,25 @@ final class FeatureSync {
             scheduledMeals: PlanAheadStore.shared.scheduledMeals,
             mealPlanRules: PlanAheadStore.shared.rules,
             mealPlanTemplates: PlanAheadStore.shared.templates,
-            smartCookbooks: SmartCookbookStore.shared.rules
+            smartCookbooks: SmartCookbookStore.shared.rules,
+            splitTrips: TripSplitStore.shared.trips,
+            splitTripExpenses: TripSplitStore.shared.expenses
         )
     }
 
     /// Apply a validated backup under the same side-effect suppression used by household pulls.
     /// This prevents a restore from creating tombstones or echoing an outbound sync operation.
-    func restoreBackupSnapshot(_ snapshot: KitchenFeatureSnapshot, merge: Bool) {
+    func restoreBackupSnapshot(_ snapshot: KitchenFeatureSnapshot, merge: Bool, tripPlan: TripRestorePlan? = nil) throws {
+        // Trip data is validated BEFORE any store changes (the backup manager already did so with the same
+        // planner; a caller that did not pass a checked plan gets the check here). Invalid ⇒ throw, nothing touched.
+        var plan = tripPlan
+        if plan == nil, snapshot.splitTrips != nil || snapshot.splitTripExpenses != nil {
+            guard let checked = TripSplit.planBackupRestore(incomingTrips: snapshot.splitTrips, incomingExpenses: snapshot.splitTripExpenses,
+                                                            existingTrips: TripSplitStore.shared.trips,
+                                                            existingExpenses: TripSplitStore.shared.expenses, merge: merge)
+            else { throw KitchenBackupError.invalidTripData }
+            plan = checked
+        }
         isApplyingRemote = true
         defer { isApplyingRemote = false }
         PlanAheadStore.shared.clearUndo()
@@ -109,6 +121,8 @@ final class FeatureSync {
         if let rows = snapshot.smartCookbooks {
             SmartCookbookStore.shared.rules = merge ? backupMerge(SmartCookbookStore.shared.rules, rows) : rows
         }
+
+        if let plan { TripSplitStore.shared.apply(plan) }          // already validated; cannot fail here
 
         LeftoversStore.shared.flush()
         FamilyProfileStore.shared.flush()

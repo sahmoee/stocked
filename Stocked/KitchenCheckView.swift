@@ -60,7 +60,7 @@ struct KitchenCheckView: View {
         }
         .task { bootstrap() }
         .onChange(of: store.inventoryRevision) { _, _ in recompute() }
-        .sheet(isPresented: $showInventoryReview, onDismiss: { dismiss() }) {
+        .stockedSheet(isPresented: $showInventoryReview, onDismiss: { dismiss() }) {
             if let cs = cookSession {
                 InventoryUpdateReviewView().environment(session).environment(cs)
             }
@@ -227,7 +227,6 @@ struct KitchenCheckView: View {
                 Text(title)
                     .scaledFont(12, weight: .semibold)
                     .fixedSize(horizontal: false, vertical: true)
-
             }
             .foregroundStyle(selected ? Color.white : color)
             .padding(.horizontal, 10)

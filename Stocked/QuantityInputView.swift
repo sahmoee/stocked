@@ -129,8 +129,10 @@ struct NaturalQuantityField: View {
         HStack(spacing: 8) {
             Image(systemName: "wand.and.stars")
                 .scaledFont(13).foregroundStyle(Color.stockedAccentInk)
-            TextField(placeholder, text: $raw)
+                .accessibilityHidden(true)
+            TextField("Quantity", text: $raw, prompt: Text(placeholder).foregroundColor(session.themeSecondaryText))
                 .textFieldStyle(.plain)
+                .foregroundStyle(session.themeTextColor)
                 .scaledFont(14)
                 .focused($focused)
                 .submitLabel(.done)
@@ -143,8 +145,12 @@ struct NaturalQuantityField: View {
             }
         }
         .padding(12)
-        .background(session.isDarkMode ? Color.darkSurface : Color.stockedWhite.opacity(0.5))
-        .clipShape(RoundedRectangle(cornerRadius: StockedUI.cornerRadiusMd))
+        .background(session.themeCardColor, in: RoundedRectangle(cornerRadius: StockedUI.cornerRadiusMd))
+        .overlay {
+            RoundedRectangle(cornerRadius: StockedUI.cornerRadiusMd)
+                .strokeBorder(focused ? session.themeContrastAccent : session.themeTextColor.opacity(0.28))
+                .allowsHitTesting(false)
+        }
         if let validationMessage {
             Label(validationMessage, systemImage: "exclamationmark.circle")
                 .scaledFont(12).foregroundStyle(session.themeSecondaryText)

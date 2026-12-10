@@ -11,38 +11,17 @@ import UIKit
 @MainActor
 enum NotificationPermissionCoordinator {
 
-    private static let promptedKey = "didPromptNotificationsOnce_v1"
     private static var promptTask: Task<Void, Never>?
 
-    static var hasPromptedOnce: Bool {
-        UserDefaults.standard.bool(forKey: promptedKey)
-    }
-
-    /// Called only after onboarding/sign-in completes. The request waits for an active scene
-    /// and key window, then gives SwiftUI one additional beat to finish mounting MainTabView.
-    static func promptOnceAfterOnboarding() {
-        guard !hasPromptedOnce else { return }
-        schedulePrompt(initialDelay: 1.5, markOneTimeDecision: true)
-    }
-
-    /// Called from an explicit Settings toggle. It still waits for a presentation-ready scene,
-    /// but does not add the longer onboarding delay.
+    /// Ask only when someone enables a reminder, not during sign-in or setup.
     static func promptFromUserAction() {
-        schedulePrompt(initialDelay: 0.15, markOneTimeDecision: true)
-    }
-
-    private static func schedulePrompt(initialDelay: TimeInterval,
-                                       markOneTimeDecision: Bool) {
         promptTask?.cancel()
         promptTask = Task { @MainActor in
-            if initialDelay > 0 {
-                try? await Task.sleep(for: .seconds(initialDelay))
-            }
+            try? await Task.sleep(for: .milliseconds(150))
             guard !Task.isCancelled else { return }
 
             // Do not ask until UIKit has an active scene and a key window. Retry briefly rather
-            // than issuing a request that iOS may park behind launch. If readiness never arrives,
-            // leave the marker unset so a later explicit call can retry safely.
+            // than issuing a request that iOS may park behind an active presentation.
             for _ in 0..<40 {
                 if canPresentSystemPrompt { break }
                 try? await Task.sleep(for: .milliseconds(250))
@@ -52,19 +31,8 @@ enum NotificationPermissionCoordinator {
 
             let center = UNUserNotificationCenter.current()
             let settings = await center.notificationSettings()
-            guard settings.authorizationStatus == .notDetermined else {
-                if markOneTimeDecision {
-                    UserDefaults.standard.set(true, forKey: promptedKey)
-                }
-                return
-            }
-
-            // Mark immediately before presenting so repeated state changes cannot enqueue two
-            // overlapping system requests. A denied or dismissed system decision still counts
-            // as the one automatic onboarding ask.
-            if markOneTimeDecision {
-                UserDefaults.standard.set(true, forKey: promptedKey)
-            }
+            guard !Task.isCancelled, canPresentSystemPrompt,
+                  settings.authorizationStatus == .notDetermined else { return }
             _ = try? await center.requestAuthorization(options: [.alert, .sound, .badge])
         }
     }

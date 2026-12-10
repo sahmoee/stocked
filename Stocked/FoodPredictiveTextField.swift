@@ -46,13 +46,13 @@ struct FoodPredictiveTextField: View {
     // (why the grocery "Add Item" button appeared to do nothing).
     @ViewBuilder private var textField: some View {
         if let ext = externalFocus {
-            TextField(placeholder, text: $text)
+            TextField(placeholder, text: $text, prompt: Text(placeholder).foregroundStyle(session.themeSecondaryText))
                 .foregroundStyle(resolvedColor)
                 .focused(ext)
                 .onSubmit { onCommit() }
                 .autocorrectionDisabled()
         } else {
-            TextField(placeholder, text: $text)
+            TextField(placeholder, text: $text, prompt: Text(placeholder).foregroundStyle(session.themeSecondaryText))
                 .foregroundStyle(resolvedColor)
                 .focused($isFocused)
                 .onSubmit { onCommit() }
@@ -127,7 +127,6 @@ struct FoodPredictiveTextField: View {
         .onDisappear { autocompleteTask?.cancel() }
     }
 }
-
 
 private extension Array {
     func uniqued<T: Hashable>(_ key: (Element) -> T) -> [Element] {

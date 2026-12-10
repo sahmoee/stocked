@@ -221,7 +221,7 @@ nonisolated enum QAShotUploader {
             return .failed("image is \(data.count / 1024) KB, over the \(maxBytes / 1024) KB limit")
         }
 
-        var comps = URLComponents(url: base.appendingPathComponent("qa/shots"),
+        var comps = URLComponents(url: base.appendingPathComponent("_unified/qa/shots"),
                                   resolvingAgainstBaseURL: false)
         comps?.queryItems = [URLQueryItem(name: "ticket", value: number),
                              URLQueryItem(name: "kind", value: kind)]
@@ -232,7 +232,7 @@ nonisolated enum QAShotUploader {
         req.setValue("image/jpeg", forHTTPHeaderField: "Content-Type")
         req.setValue(number, forHTTPHeaderField: "X-QA-Ticket")
         req.setValue(kind, forHTTPHeaderField: "X-QA-Kind")
-        BuildConfig.authorizeWorkerRequest(&req)
+        // Use the same credential-free, bounded intake as report publication.
         req.httpBody = data
 
         do {

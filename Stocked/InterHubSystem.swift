@@ -332,7 +332,6 @@ extension Notification.Name {
     static let stockedInterHubRoute = Notification.Name("stockedInterHubRoute")
     static let stockedOpenRecipe = Notification.Name("stockedOpenRecipe")
     static let stockedOpenGroceryItem = Notification.Name("stockedOpenGroceryItem")
-    static let stockedOpenRecipeImport = Notification.Name("stockedOpenRecipeImport")
 }
 
 // MARK: - One recipe contract for every producer and consumer

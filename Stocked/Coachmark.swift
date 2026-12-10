@@ -124,10 +124,34 @@ private struct CoachmarkHost: ViewModifier {
     @Environment(\.stockedMotion) private var motion
     @State private var active = false
     @State private var index = 0
-    @State private var appeared = false
+    @State private var offersTips = false
 
     func body(content: Content) -> some View {
         content
+            .accessibilityHidden(active)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if offersTips && !active {
+                    HStack(spacing: 8) {
+                        Spacer(minLength: 0)
+                        Button("Quick tips") { begin() }
+                            .font(.stocked(.subheadline))
+                            .foregroundStyle(session.themeTextColor)
+                            .frame(minHeight: 44)
+                            .buttonStyle(.plain)
+                            .accessibilityHint("Opens an optional guide for this tab")
+                        Button(action: finish) {
+                            Image(systemName: "xmark")
+                                .font(.stocked(.caption))
+                                .foregroundStyle(session.themeSecondaryText)
+                                .frame(width: 44, height: 44)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Dismiss tips for this tab")
+                    }
+                    .padding(.horizontal, 16)
+                    .background(session.themeBgColor)
+                }
+            }
             .overlayPreferenceValue(CoachmarkAnchorKey.self) { anchors in
                 GeometryReader { proxy in
                     if active, index < steps.count {
@@ -148,20 +172,18 @@ private struct CoachmarkHost: ViewModifier {
                 .allowsHitTesting(active)
             }
             .onReceive(NotificationCenter.default.publisher(for: .coachmarksReset)) { _ in
-                active = false; index = 0; appeared = false
+                active = false
+                index = 0
+                offersTips = !steps.isEmpty
             }
-            .onAppear {
-                // Slight delay so the page has laid out and anchors are reported before we draw.
-                guard !appeared else { return }
-                appeared = true
-                if !CoachmarkStore.hasSeen(page) && !steps.isEmpty {
-                    let delay = motion.permitsSpatialMotion ? 0.45 : 0
-                    DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-                        motion.animate(.standard, intent: .opacity) { active = true }
-                        scrollToCurrent()
-                    }
-                }
-            }
+            .onAppear { offersTips = !CoachmarkStore.hasSeen(page) && !steps.isEmpty }
+            .onDisappear { active = false; index = 0 }
+    }
+
+    private func begin() {
+        index = 0
+        motion.animate(.standard, intent: .opacity) { active = true }
+        scrollToCurrent()
     }
 
     /// Bring the current step's target on-screen if it's a spotlight step. No-op for card steps.
@@ -183,7 +205,7 @@ private struct CoachmarkHost: ViewModifier {
 
     private func finish() {
         CoachmarkStore.markSeen(page)
-        motion.animate(.standard, intent: .opacity) { active = false }
+        motion.animate(.standard, intent: .opacity) { active = false; offersTips = false }
     }
 }
 
@@ -191,6 +213,7 @@ private struct CoachmarkHost: ViewModifier {
 
 private struct CoachmarkOverlay: View {
     @Environment(\.stockedLayout) private var layoutMetrics
+    @Environment(AppSession.self) private var session
     let step: CoachmarkStep
     let anchors: [String: Anchor<CGRect>]
     let proxy: GeometryProxy
@@ -221,8 +244,8 @@ private struct CoachmarkOverlay: View {
             }
         }
         .contentShape(Rectangle())
-        .onTapGesture { onNext() }
-        .accessibilityAddTraits(.isButton)   // tap anywhere to advance
+        .accessibilityAddTraits(.isModal)
+        .accessibilityAction(.escape) { onSkip() }
     }
 
     // Dimmed background with a rounded hole punched around the spotlight, with a soft gold
@@ -230,7 +253,7 @@ private struct CoachmarkOverlay: View {
     private var dimWithHole: some View {
         let dim = Color.black.opacity(isDark ? 0.78 : 0.66)
         return Group {
-            if let rect = spotlightRect {
+            if let rect = spotlightRect, !layoutMetrics.isAccessibilityText, proxy.size.height >= 600 {
                 Rectangle()
                     .fill(dim)
                     .reverseMask {
@@ -246,14 +269,13 @@ private struct CoachmarkOverlay: View {
 
     private let spotCorner: CGFloat = 18
 
-    // Multi-layer luminous gold halo radiating out from the element's edge. Several blurred
-    // strokes of increasing width and decreasing opacity build a soft glow rather than a hard
-    // outline, and the whole thing breathes.
     private func glowRing(around rect: CGRect) -> some View {
-        PulsingGlow(width: rect.width, height: rect.height, corner: spotCorner)
+        RoundedRectangle(cornerRadius: spotCorner, style: .continuous)
+            .strokeBorder(Color.stockedGoldDark, lineWidth: 2)
             .frame(width: rect.width, height: rect.height)
             .position(x: rect.midX, y: rect.midY)
             .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 
     // Card placed clear of the spotlit element: below it if there is room beneath, otherwise
@@ -289,79 +311,43 @@ private struct CoachmarkOverlay: View {
 
     private var cardBody: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text(step.title)
-                    .scaledFont(17, weight: .bold, design: .serif)
-                    .foregroundStyle(isDark ? Color.stockedWhite : Color.stockedCharcoal)
-                Spacer()
-                Text("\(stepNumber) of \(stepCount)")
-                    .scaledFont(11, weight: .semibold)
-                    .foregroundStyle((isDark ? Color.stockedWhite : Color.stockedCharcoal).opacity(0.7))
-            }
-            Text(step.body)
-                .scaledFont(14)
-                .foregroundStyle((isDark ? Color.stockedWhite : Color.stockedCharcoal).opacity(0.8))
+            Text("Tip \(stepNumber) of \(stepCount)")
+                .font(.stocked(.caption))
+                .foregroundStyle(session.themeSecondaryText)
+            Text(step.title)
+                .font(.stockedSerif(18, weight: .semibold, relativeTo: .title3))
+                .foregroundStyle(session.themeTextColor)
+                .accessibilityAddTraits(.isHeader)
                 .fixedSize(horizontal: false, vertical: true)
-            HStack {
-                Button("Skip") { onSkip() }
-                    .scaledFont(13, weight: .medium)
-                    .foregroundStyle((isDark ? Color.stockedWhite : Color.stockedCharcoal).opacity(0.7))
-                Spacer()
-                Button(stepNumber == stepCount ? "Got it" : "Next") { onNext() }
-                    .scaledFont(14, weight: .bold)
-                    .foregroundStyle(Color.stockedWhite)
-                    .padding(.horizontal, 18).padding(.vertical, 8)
-                    .background(Color.stockedGold)
-                    .clipShape(Capsule())
+            Text(step.body)
+                .font(.stocked(.body))
+                .foregroundStyle(session.themeSecondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+            let controls = layoutMetrics.isAccessibilityText
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+                : AnyLayout(HStackLayout(spacing: 12))
+            controls {
+                Button("Skip tips", action: onSkip)
+                    .font(.stocked(.subheadline))
+                    .foregroundStyle(session.themeTextColor)
+                    .frame(minHeight: 44)
+                    .buttonStyle(.plain)
+                if !layoutMetrics.isAccessibilityText { Spacer(minLength: 0) }
+                Button(stepNumber == stepCount ? "Done" : "Next tip", action: onNext)
+                    .font(.stocked(.headline))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 18)
+                    .frame(minHeight: 44)
+                    .background(session.themeButtonColor, in: Capsule())
+                    .buttonStyle(StockedTactileButtonStyle())
             }
-            .padding(.top, 2)
+            .padding(.top, 4)
         }
         .padding(16)
-        .background(isDark ? Color.darkSurface : Color.stockedWhite)
+        .background(session.themeCardColor)
         .clipShape(RoundedRectangle(cornerRadius: 18))
         .shadow(color: .black.opacity(0.25), radius: 16, y: 6)
         .padding(.horizontal, 24)
-    }
-}
-
-// MARK: - Pulsing glow halo
-
-private struct PulsingGlow: View {
-    @Environment(\.stockedMotion) private var motion
-    let width: CGFloat
-    let height: CGFloat
-    let corner: CGFloat
-    @State private var pulse = false
-
-    var body: some View {
-        ZStack {
-            // Outer soft bloom — wide, very blurred, low opacity. This is the "light spilling out".
-            RoundedRectangle(cornerRadius: corner)
-                .stroke(Color.stockedGold, lineWidth: 14)
-                .blur(radius: 22)
-                .opacity(pulse ? 0.75 : 0.4)
-
-            // Mid halo — medium width and blur.
-            RoundedRectangle(cornerRadius: corner)
-                .stroke(Color.stockedGold, lineWidth: 7)
-                .blur(radius: 9)
-                .opacity(pulse ? 0.95 : 0.6)
-
-            // Crisp inner edge — defines the lit boundary of the element.
-            RoundedRectangle(cornerRadius: corner)
-                .stroke(Color.stockedGold, lineWidth: 2)
-                .opacity(0.95)
-        }
-        // The bloom needs to extend beyond the element frame, so draw into an oversized canvas.
-        .frame(width: width, height: height)
-        .scaleEffect(pulse ? 1.03 : 1.0)
-        .shadow(color: Color.stockedGold.opacity(pulse ? 0.7 : 0.35), radius: pulse ? 24 : 14)
-        .onAppear {
-            guard motion.permitsContinuousMotion else { return }
-            withAnimation(.easeInOut(duration: 1.25).repeatForever(autoreverses: true)) {
-                pulse = true
-            }
-        }
     }
 }
 

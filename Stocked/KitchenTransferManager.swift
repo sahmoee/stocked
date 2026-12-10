@@ -55,6 +55,10 @@ nonisolated struct KitchenFeatureSnapshot: Codable, Sendable {
     var mealPlanRules: [MealPlanRule]? = nil
     var mealPlanTemplates: [MealPlanTemplate]? = nil
     var smartCookbooks: [SmartCookbookRule]? = nil
+    /// Local-only trip cost groups (not on the household wire). Optional: an older backup that omits them
+    /// never clears existing trips, and an older client simply ignores them.
+    var splitTrips: [SplitTrip]? = nil
+    var splitTripExpenses: [TripExpense]? = nil
 }
 
 // MARK: - Versioned backup contract
@@ -162,6 +166,7 @@ nonisolated enum KitchenBackupError: LocalizedError, Equatable {
     case decryptionFailed
     case keychain(OSStatus)
     case rollbackUnavailable
+    case invalidTripData
     case permissionDenied(HouseholdPermission)
 
     var errorDescription: String? {
@@ -174,6 +179,7 @@ nonisolated enum KitchenBackupError: LocalizedError, Equatable {
         case .decryptionFailed: return "This backup cannot be decrypted on this Apple ID."
         case .keychain(let status): return "The secure backup key is unavailable (\(status))."
         case .rollbackUnavailable: return "No restore rollback is available."
+        case .invalidTripData: return "The trip cost data in this backup is inconsistent (a currency, person or trip reference doesn't check out). Nothing was restored or changed."
         case .permissionDenied(let permission):
             return permission == .backupExport
                 ? "You don't have permission to export household backups."
@@ -408,7 +414,8 @@ nonisolated enum KitchenBackupCodec {
             value.sharedExpenses.count, value.splitPeople.count, value.storeLayouts.count,
             value.gardenHarvests.count, value.containerLabels.count, value.takeoutLog.count,
             value.scheduledMeals?.count ?? 0, value.mealPlanRules?.count ?? 0,
-            value.mealPlanTemplates?.count ?? 0, value.smartCookbooks?.count ?? 0
+            value.mealPlanTemplates?.count ?? 0, value.smartCookbooks?.count ?? 0,
+            value.splitTrips?.count ?? 0, value.splitTripExpenses?.count ?? 0
         ]
         return counts.reduce(0, +)
     }
@@ -528,8 +535,9 @@ nonisolated enum KitchenBackupKeyStore {
 @MainActor
 class KitchenTransferManager {
     nonisolated deinit {}
-    // Explicit container ID — must match the single entry in Stocked.entitlements
-    private let cloudContainer = CKContainer(identifier: "iCloud.Stocked")
+    // Opening Kitchen Transfer or using Files should not initialize CloudKit.
+    // Create the explicitly entitled container only when a cloud operation needs it.
+    @ObservationIgnored private lazy var cloudContainer = CKContainer(identifier: "iCloud.Stocked")
 
     // #5: Normalized dedup key — trims, lowercases, and collapses internal whitespace so
     // "Whole Milk", "whole milk ", and "whole  milk" all dedupe as the same item.
@@ -924,6 +932,10 @@ class KitchenTransferManager {
     func previewBackup(_ data: Data) throws -> KitchenBackupPreview {
         try requirePermissionOrThrow(.backupRestore)
         let decoded = try decodeBackup(data)
+        // Semantic trip validation at preview time too: a backup that cannot be restored must not preview as fine.
+        try KitchenBackupTripGuard.previewCheck(features: decoded.snapshot.features,
+                                                existingTrips: TripSplitStore.shared.trips,
+                                                existingExpenses: TripSplitStore.shared.expenses)
         return KitchenBackupPreview(
             manifest: decoded.manifest,
             counts: Self.counts(in: decoded.snapshot),
@@ -947,6 +959,11 @@ class KitchenTransferManager {
 
     private func restoreValidatedSnapshot(_ snapshot: KitchenSnapshot, into store: GuestDataStore,
                                           selection: KitchenRestoreSelection) throws -> KitchenRestoreReceipt {
+        // FIRST, before the rollback journal or any kitchen/feature mutation: validate the whole incoming
+        // trip set against the actual mode and current state. Invalid ⇒ throw, nothing changes, no receipt.
+        let tripPlan = try KitchenBackupTripGuard.plan(features: snapshot.features, selection: selection,
+                                                       existingTrips: TripSplitStore.shared.trips,
+                                                       existingExpenses: TripSplitStore.shared.expenses)
         // Merges only add records, so they must not replace the undo point from the last
         // full restore (a shared link would otherwise erase the user's only way back).
         if !selection.merge {
@@ -956,7 +973,7 @@ class KitchenTransferManager {
             try LocalDatabase.shared.saveDataDurably(journalData, key: DBKey.kitchenRestoreRollback.rawValue)
         }
 
-        try apply(snapshot, into: store, selection: selection)
+        try apply(snapshot, into: store, selection: selection, tripPlan: tripPlan)
         let allCounts = Self.counts(in: snapshot)
         return KitchenRestoreReceipt(
             restoredAt: Date(), sections: selection.sections,
@@ -979,7 +996,10 @@ class KitchenTransferManager {
             KitchenRestoreRollbackJournal.self, key: DBKey.kitchenRestoreRollback.rawValue
         ) else { throw KitchenBackupError.rollbackUnavailable }
         let decoded = try decodeBackup(journal.package)
-        try apply(decoded.snapshot, into: store, selection: .all)
+        let tripPlan = try KitchenBackupTripGuard.plan(features: decoded.snapshot.features, selection: .all,
+                                                       existingTrips: TripSplitStore.shared.trips,
+                                                       existingExpenses: TripSplitStore.shared.expenses)
+        try apply(decoded.snapshot, into: store, selection: .all, tripPlan: tripPlan)
         LocalDatabase.shared.delete(key: DBKey.kitchenRestoreRollback.rawValue)
         return KitchenRestoreReceipt(restoredAt: Date(), sections: Set(KitchenRestoreSection.allCases),
             counts: Self.counts(in: decoded.snapshot), merged: false, rollbackAvailable: false)
@@ -1028,7 +1048,7 @@ class KitchenTransferManager {
     }
 
     private func apply(_ snapshot: KitchenSnapshot, into store: GuestDataStore,
-                       selection: KitchenRestoreSelection) throws {
+                       selection: KitchenRestoreSelection, tripPlan: TripRestorePlan?) throws {
         try StockedPhoneWatchBridge.shared.invalidateKitchen()
         // A user-initiated restore is a LOCAL change: it must stamp timestamps, record
         // deletion tombstones, respect member permissions and push to the household, or the
@@ -1085,7 +1105,7 @@ class KitchenTransferManager {
             session?.applyPreferences(preferences)
         }
         if !selection.merge, selection.sections.contains(.features), let features = snapshot.features {
-            FeatureSync.shared.restoreBackupSnapshot(features, merge: selection.merge)
+            try FeatureSync.shared.restoreBackupSnapshot(features, merge: selection.merge, tripPlan: tripPlan)
         }
         store.flushPendingSaves()
     }

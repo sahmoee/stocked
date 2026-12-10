@@ -724,10 +724,10 @@ struct CookLaterCommandCenterView: View {
       .padding(.top, 2)
     }
     // #11 — close the loop between "I cooked this" and what's actually left in the pantry.
-    .sheet(item: $cookedMeal) { meal in
+    .stockedSheet(item: $cookedMeal) { meal in
       CookCompletionSheet(meal: meal).environment(session)
     }
-    .sheet(item: $activeSheet) { sheet in
+    .stockedSheet(item: $activeSheet) { sheet in
       switch sheet {
       case .addMeal(let day, let mealType):
         CookLaterAddMealSourceSheet(
@@ -2668,7 +2668,7 @@ private struct CookLaterMealDetailSheet: View {
         }
       }
     }
-    .sheet(item: $editorDraft) { draft in
+    .stockedSheet(item: $editorDraft) { draft in
       CookLaterCommandEditorSheet(draft: draft) { saved in
         onSave(saved)
         dismiss()

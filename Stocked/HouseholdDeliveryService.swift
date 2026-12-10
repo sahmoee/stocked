@@ -127,11 +127,17 @@ nonisolated struct HouseholdDeliveryStatus: Decodable, Sendable {
         return body
     }
     private func post(_ action: String, code: String, extra: [String: Any] = [:]) async throws -> Data {
-        guard let base = StockedWorkerClient.url(), base.scheme == "https" else { throw DeliveryFailure.unavailable }
-        var request = URLRequest(url: base.appendingPathComponent("household/delivery/\(action)"), timeoutInterval: 15)
+        guard let base = StockedWorkerClient.url(), base.scheme == "https",
+              let route = HouseholdNoticeRoute.delivery(action, useMobileV2: BuildConfig.stockedHouseholdMobileV2) else {
+            throw DeliveryFailure.unavailable
+        }
+        if action == "webhook" && BuildConfig.stockedHouseholdMobileV2 && BuildConfig.stockedWorkerKey.isEmpty {
+            throw DeliveryFailure.setupRequired
+        }
+        var request = URLRequest(url: base.appendingPathComponent(route.path), timeoutInterval: 15)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        BuildConfig.authorizeWorkerRequest(&request)
+        if !route.usesDeviceTransport { BuildConfig.authorizeWorkerRequest(&request) }
         guard HouseholdSync.shared.authorizeHouseholdRequest(&request) else { throw DeliveryFailure.unavailable }
         request.httpBody = try JSONSerialization.data(withJSONObject: payload(code: code).merging(extra) { _, new in new })
         let (bytes, response) = try await network.bytes(for: request)
@@ -244,12 +250,14 @@ nonisolated struct HouseholdDeliveryStatus: Decodable, Sendable {
             var delay = 2
             while !Task.isCancelled {
                 guard let self, current == self.generation, code == HouseholdSync.shared.joinCode,
-                      UIApplication.shared.applicationState == .active, let base = StockedWorkerClient.url(),
-                      var components = URLComponents(url: base.appendingPathComponent("household/realtime"), resolvingAgainstBaseURL: false), components.scheme == "https" else { return }
+                      UIApplication.shared.applicationState == .active, let base = StockedWorkerClient.url() else { return }
+                let route = HouseholdNoticeRoute.realtime(useMobileV2: BuildConfig.stockedHouseholdMobileV2)
+                guard var components = URLComponents(url: base.appendingPathComponent(route.path), resolvingAgainstBaseURL: false),
+                      components.scheme == "https" else { return }
                 components.scheme = "wss"
                 guard let url = components.url else { return }
                 var request = URLRequest(url: url, timeoutInterval: 15)
-                BuildConfig.authorizeWorkerRequest(&request)
+                if !route.usesDeviceTransport { BuildConfig.authorizeWorkerRequest(&request) }
                 request.setValue(code, forHTTPHeaderField: "X-Household-Code")
                 guard HouseholdSync.shared.authorizeHouseholdRequest(&request) else { return }
                 let socket = self.network.webSocketTask(with: request)
@@ -351,5 +359,20 @@ nonisolated struct HouseholdDeliveryStatus: Decodable, Sendable {
             case .receiver: "Enter an HTTPS worker.account.workers.dev receiver without a query, port or fragment."
             }
         }
+    }
+}
+
+// The optional owner webhook is deliberately not on the device notice route.
+nonisolated enum HouseholdNoticeRoute {
+    static func realtime(useMobileV2: Bool) -> (path: String, usesDeviceTransport: Bool) {
+        (useMobileV2 ? "_unified/mobile/stocked/household/v2/realtime" : "household/realtime", useMobileV2)
+    }
+
+    static func delivery(_ action: String, useMobileV2: Bool) -> (path: String, usesDeviceTransport: Bool)? {
+        guard ["status", "device", "webhook"].contains(action) else { return nil }
+        if useMobileV2 && action != "webhook" {
+            return ("_unified/mobile/stocked/household/v2/delivery/\(action)", true)
+        }
+        return ("household/delivery/\(action)", false)
     }
 }

@@ -893,9 +893,9 @@ actor WebRecipeFetcher {
 
     /// Streams a bounded response. Cancellation propagates to URLSession; abandoned
     /// searches/imports cannot leave detached HTML downloads running behind a drawer.
-    private func boundedHTML(url: URL, timeout: TimeInterval = 12) async throws -> (String, URL) {
+    private func boundedHTML(url: URL, timeout: TimeInterval = 12, publisherHost: String? = nil) async throws -> (String, URL) {
         guard let safe = RecipeBrowserPolicy.url(url.absoluteString) else { throw URLError(.badURL) }
-        let (bytes, response) = try await session.bytes(for: URLRequest(url: safe, timeoutInterval: timeout), delegate: RecipePageRedirectGuard())
+        let (bytes, response) = try await session.bytes(for: URLRequest(url: safe, timeoutInterval: timeout), delegate: RecipePageRedirectGuard(publisherHost: publisherHost))
         // Also stop the underlying task when a size/status check exits the stream
         // early; do not leave a rejected response downloading after parsing ends.
         defer { bytes.task.cancel() }
@@ -926,9 +926,16 @@ actor WebRecipeFetcher {
         return try? await boundedHTML(url: url)
     }
 
-    func importPageHTML(_ urlString: String) async throws -> (html: String, url: URL) {
+    func importPageHTML(_ urlString: String, stayOnPublisher: Bool = false) async throws -> (html: String, url: URL) {
         guard let url = RecipeBrowserPolicy.url(urlString) else { throw URLError(.badURL) }
         try Task.checkCancellation()
+        if stayOnPublisher {
+            guard url.scheme == "https",
+                  let host = RecipePageRedirectGuard.canonicalPublisherHost(url.host) else {
+                throw URLError(.badURL)
+            }
+            return try await boundedHTML(url: url, publisherHost: host)
+        }
         return try await boundedHTML(url: url)
     }
 

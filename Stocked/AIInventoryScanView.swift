@@ -69,6 +69,7 @@ struct AIInventoryScanView: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(confirmedCount == 0)
+                    .accessibilityIdentifier("stocked.inventory.applyScanSuggestions")
                     .padding(.horizontal, 20).padding(.bottom, 6)
 
                     Button { dismiss() } label: {

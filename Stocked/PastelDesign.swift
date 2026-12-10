@@ -29,22 +29,27 @@ private struct StockedPastelCardModifier: ViewModifier {
     @Environment(\.colorSchemeContrast) private var contrast
     var fill: Color?
     var radius: CGFloat
+    var elevation: StockedElevation
 
     func body(content: Content) -> some View {
-        // Design variants share one component radius and quiet hairline borders without shadow.
         let geometry = session.variantGeometry
+        let curve = geometry?.component ?? radius
+        let surface = fill ?? session.themeCardColor
+        let shape = RoundedRectangle(cornerRadius: curve, style: .continuous)
         content
-            .sowensSurface(fill: fill ?? session.themeCardColor,
+            .sowensSurface(fill: surface,
                            border: contrast == .increased ? session.themeSecondaryText : StockedPastel.border(session.isDarkMode),
-                           radius: geometry?.component ?? radius,
+                           radius: curve,
                            lineWidth: contrast == .increased ? 1.5 : (geometry == nil ? 0.65 : 1), clipsContent: true)
-            .shadow(color: Color.stockedCharcoal.opacity(geometry != nil ? 0 : (session.isDarkMode ? 0.14 : 0.035)), radius: 3, y: 2)
+            .stockedLift(shape, fill: elevation == .flat ? .clear : surface, elevation: elevation,
+                         dark: session.isDarkMode)
     }
 }
 
 extension View {
-    func stockedPastelCard(fill: Color? = nil, radius: CGFloat = 18) -> some View {
-        modifier(StockedPastelCardModifier(fill: fill, radius: radius))
+    func stockedPastelCard(fill: Color? = nil, radius: CGFloat = 18,
+                           elevation: StockedElevation = .flat) -> some View {
+        modifier(StockedPastelCardModifier(fill: fill, radius: radius, elevation: elevation))
     }
 }
 
@@ -58,7 +63,8 @@ struct StockedEditorialHero: View {
     var artwork: String
 
     var body: some View {
-        let arrangement = layout.isAccessibilityText || layout.contentWidth < 350
+        let stacksArtwork = layout.isAccessibilityText || layout.contentWidth < 350
+        let arrangement = stacksArtwork
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
             : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
         arrangement {
@@ -90,10 +96,14 @@ struct StockedEditorialHero: View {
                         .accessibilityHidden(true)
                 }
             } else {
-                StockedKitchenArtwork(asset: artwork)
-                    .saturation(session.lightTheme == .tan ? 1 : 0.72)
-                    .frame(width: layout.isAccessibilityText ? 100 : min(150, layout.contentWidth * 0.32), height: 138)
-                    .accessibilityHidden(true)
+                if stacksArtwork {
+                    StockedKitchenArtwork(asset: artwork)
+                        .frame(width: 100, height: 68)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                } else {
+                    StockedKitchenArtwork(asset: artwork)
+                        .frame(width: min(150, layout.contentWidth * 0.32), height: 138)
+                }
             }
         }
         .padding(.vertical, session.variantGeometry == nil ? 12 : 8)
@@ -129,47 +139,21 @@ struct StockedPastelHome: View {
                 hero.frame(maxWidth: 700)
                 kitchenCard.frame(maxWidth: .infinity)
             }
-            let cardLayout = layout.isAccessibilityText
-                ? AnyLayout(VStackLayout(spacing: 8))
-                : AnyLayout(StockedEqualHeightRow(spacing: 8))
-            cardLayout {
-                NavigationLink {
-                    CookNowResultsView(focus: .readyFirst)
-                } label: {
-                    featureCard(title: "Ready to cook", detail: readyDetail,
-                                artwork: "pastel_ready_meal", fill: StockedPastel.garden(dark))
-                }
-                .buttonStyle(StockedWidgetButtonStyle())
-                Button(action: onExpiring) {
-                    featureCard(title: "Expiring soon", detail: expiringDetail,
-                                artwork: "pastel_fresh_produce", fill: StockedPastel.peach(dark))
-                }
-                .buttonStyle(StockedWidgetButtonStyle())
-            }
-            kitchenActions
-            Button(action: onRecipes) {
-                HStack(spacing: 12) {
-                    Image(systemName: "lightbulb")
-                        .font(.stockedSystem(size: 24))
-                        .foregroundStyle(session.accentColor)
-                        .frame(width: 42, height: 42)
-                        .background(StockedPastel.oat(dark), in: Circle())
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Try a recipe with what you have")
-                            .font(.stockedSerif(16, weight: .semibold))
-                            .foregroundStyle(session.themeTextColor)
-                        Text("Turn your ingredients into something great.")
-                            .font(.stockedSans(12))
-                            .foregroundStyle(session.themeSecondaryText)
-                    }
-                    Spacer(minLength: 0)
-                    arrow
-                }
-                .padding(12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .stockedPastelCard()
+            Button(action: onExpiring) {
+                StockedPhotoCard(title: "Expiring Soon", detail: expiringDetail,
+                                 assetName: "cook_photo_ingredient", minimumHeight: 152,
+                                 showsChevron: true)
             }
             .buttonStyle(StockedWidgetButtonStyle())
+            kitchenActions
+            Button(action: onRecipes) {
+                Label("Browse meals", systemImage: "fork.knife")
+                    .font(.stockedSans(14, weight: .semibold))
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .padding(.horizontal, 12)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(session.themeTextColor)
         }
         .task(id: session.guestStore.inventoryRevision) {
             await Task.yield()
@@ -221,23 +205,25 @@ struct StockedPastelHome: View {
     }
 
     private var hero: some View {
-        VStack(spacing: 0) {
-            if layout.isAccessibilityText {
-                greeting.padding(.horizontal, 10).padding(.bottom, 12)
-            }
-            ZStack(alignment: .topLeading) {
-                StockedKitchenArtwork(asset: "pastel_kitchen_hero")
-                    .aspectRatio(1.5, contentMode: .fit)
-                    if !layout.isAccessibilityText {
-                        greeting
-                            .frame(maxWidth: min(300, layout.contentWidth * 0.62), alignment: .leading)
-                            .padding(.leading, 10)
-                            .padding(.top, 8)
-                    }
+        let name = KitchenArtworkCatalog.approvedAsset(for: "pastel_kitchen_hero",
+                                                        dark: dark, lightTheme: session.lightTheme)
+        return VStack(alignment: .leading, spacing: 8) {
+            greeting.padding(.horizontal, 10)
+            if Self.showsHeroArtwork(in: layout) {
+                Color.clear
+                    .aspectRatio(layout.contentWidth >= 760 ? 2.0 : 2.15, contentMode: .fit)
+                    .background { StockedCoverPhoto(assetName: name, alignment: .bottom) }
+                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .accessibilityHidden(true)
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 8))
         .coachmarkAnchor("home.greeting")
+    }
+
+    /// Keep the decorative hero at ordinary text sizes. On a short, wide
+    /// accessibility viewport, give the kitchen counts that vertical space.
+    static func showsHeroArtwork(in layout: StockedLayoutMetrics) -> Bool {
+        !layout.isAccessibilityText || layout.contentWidth < 760 || layout.contentHeight >= 800
     }
 
     private var greeting: some View {
@@ -259,7 +245,8 @@ struct StockedPastelHome: View {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Your kitchen").font(.stockedSerif(27, weight: .bold, relativeTo: .title))
-                    Text("\(metrics.totalItems) items").font(.stockedSans(15)).foregroundStyle(session.themeSecondaryText)
+                    Text(metrics.totalItems == 1 ? "1 item" : "\(metrics.totalItems) items")
+                        .font(.stockedSans(15, relativeTo: .body)).foregroundStyle(session.themeSecondaryText)
                 }
                 Spacer(minLength: 4)
                 NavigationLink { InventoryView(initialZone: "All") } label: {
@@ -341,56 +328,12 @@ struct StockedPastelHome: View {
         }
     }
 
-    private var arrow: some View {
-        Image(systemName: "arrow.right")
-            .font(.stockedSystem(size: 12))
-            .foregroundStyle(session.themeTextColor)
-            .frame(width: 27, height: 27)
-            .background(session.themeCardColor.opacity(0.9), in: Circle())
-            .accessibilityHidden(true)
-    }
-
-    private var readyDetail: String {
-        switch metrics.mealsReady {
-        case 0:  return "Nothing fully ready yet.\nSee what's close."
-        case 1:  return "1 meal you can make\nwith what you have."
-        default: return "\(metrics.mealsReady) meals you can make\nwith what you have."
-        }
-    }
-
     private var expiringDetail: String {
         switch metrics.expiringSoonCount {
-        case 0:  return "Nothing expiring\nin the next few days."
-        case 1:  return "1 item to use up\nin the next few days."
-        default: return "\(metrics.expiringSoonCount) items to use up\nin the next few days."
+        case 0:  return "Nothing expiring in the next few days."
+        case 1:  return "1 item to use up in the next few days."
+        default: return "\(metrics.expiringSoonCount) items to use up in the next few days."
         }
-    }
-
-    private func featureCard(title: String, detail: String, artwork: String, fill: Color) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(alignment: .top, spacing: 2) {
-                Text(title).font(.stockedSerif(20, weight: .semibold, relativeTo: .title3))
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-                arrow
-            }
-            Text(detail).font(.stockedSans(11.5)).foregroundStyle(session.themeSecondaryText)
-                .fixedSize(horizontal: false, vertical: true)
-            // The artwork is drawn 1.35x from its bottom-trailing corner, so it grows ~12pt
-            // above its frame; reserve that room so it never sits on the caption.
-            Spacer(minLength: 14)
-            StockedKitchenArtwork(asset: artwork)
-                .frame(maxWidth: .infinity)
-                .frame(height: layout.isAccessibilityText || layout.contentWidth >= 760 ? 110 : 65, alignment: .bottomTrailing)
-                .scaleEffect(1.35, anchor: .bottomTrailing)
-                .offset(x: 12, y: 12)
-                .accessibilityHidden(true)
-        }
-        .foregroundStyle(session.themeTextColor)
-        .padding(12)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .stockedPastelCard(fill: fill)
-        .accessibilityElement(children: .combine)
     }
 }
 

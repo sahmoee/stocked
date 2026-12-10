@@ -45,6 +45,15 @@ struct DeliverySettingsView: View {
                     }
                     ToolboxCard {
                         VStack(alignment: .leading, spacing: 10) {
+                            Label("Shared list activity", systemImage: "cart.badge.questionmark").font(.headline)
+                            Toggle("Tell me when someone else changes the grocery list", isOn: Binding(
+                                get: { HouseholdActivityNotices.shared.isEnabled }, set: { HouseholdActivityNotices.shared.isEnabled = $0 }))
+                            Text("Off by default. After this device actually receives a change, it shows a generic message with no names, items or amounts. It uses notification permission you already granted and never asks for it. Delivery depends on iOS background timing.")
+                                .font(.caption).foregroundStyle(session.themeSecondaryText)
+                        }
+                    }
+                    ToolboxCard {
+                        VStack(alignment: .leading, spacing: 10) {
                             Label("Send change notices to your own tool", systemImage: "point.3.connected.trianglepath.dotted").font(.headline)
                             Text("A webhook is an address you control that receives a signed change notice. It receives only an event ID, time, revision and names of changed sections. It does not receive household names, invite codes, items, recipes or receipts.")
                                 .font(.caption).foregroundStyle(session.themeSecondaryText)

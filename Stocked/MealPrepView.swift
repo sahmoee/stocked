@@ -171,7 +171,7 @@ struct MealPrepView: View {
         return Button {
             motion.animate(.selection, intent: .spatial) {
                 if isSelected { selectedMeals.removeAll { $0.title == meal.title } }
-                else          { selectedMeals.append(meal) }
+                else { selectedMeals.append(meal) }
             }
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
         } label: {

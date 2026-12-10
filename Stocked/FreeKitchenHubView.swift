@@ -64,7 +64,7 @@ struct FreeKitchenHubView: View {
             }.padding(20).foregroundStyle(session.themeTextColor)
         }.background(session.themeBgColor.ignoresSafeArea()).tint(session.themeButtonColor)
             .navigationTitle("Free kitchen connections").navigationBarTitleDisplayMode(.inline)
-            .sheet(isPresented: $showRecipes) { CooklangRecipeConnectionView().environment(session) }
-            .sheet(isPresented: $showConnections) { FreeKitchenConnectionsView().environment(session) }
+            .stockedSheet(isPresented: $showRecipes) { CooklangRecipeConnectionView().environment(session) }
+            .stockedSheet(isPresented: $showConnections) { FreeKitchenConnectionsView().environment(session) }
     }
 }

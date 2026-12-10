@@ -375,13 +375,12 @@ nonisolated enum QAReportTransport {
         }
         guard ConnectivityMonitor.isOnlineFlag else { throw StockedServiceError.offline }
 
-        var req = URLRequest(url: base.appendingPathComponent("qa/reports"),
+        var req = URLRequest(url: base.appendingPathComponent("_unified/qa/reports"),
                              timeoutInterval: 20)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        // Centralized header stamping, so this stays consistent with every other
-        // Worker caller if the header name or key source ever changes.
-        BuildConfig.authorizeWorkerRequest(&req)
+        // The unified intake accepts bounded app reports without a read-capable
+        // operational credential, which must never be packaged in Release.
         req.httpBody = try JSONSerialization.data(withJSONObject: payload)
 
         let (_, resp) = try await URLSession.shared.data(for: req)

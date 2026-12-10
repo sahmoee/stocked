@@ -108,6 +108,9 @@ struct StatsView: View {
         .background(Color.stockedWhite.opacity(0.06))
         .clipShape(RoundedRectangle(cornerRadius: StockedUI.cornerRadiusMd))
     }
+    private let reportSuccess = Color(red: 0.68, green: 0.81, blue: 0.57)
+    private let reportInfo = Color(red: 0.58, green: 0.77, blue: 0.94)
+
     private func reportStat(_ value: String, _ label: String, _ tint: Color) -> some View {
         VStack(spacing: 4) {
             Text(value).scaledFont(24, weight: .heavy, design: .serif).foregroundStyle(tint)
@@ -138,17 +141,21 @@ struct StatsView: View {
                             ? AnyLayout(VStackLayout(alignment: .center, spacing: 18))
                             : AnyLayout(HStackLayout(alignment: .center, spacing: 24))
                         healthLayout {
+                            let diameter = max(132, 124 * min(layoutMetrics.textScale, 1.8))
                             Text("\(store.stockPercent)%")
                                 .scaledFont(34, weight: .heavy, design: .serif)
-                                .foregroundStyle(Color.stockedSuccessInk)
-                                .padding(24)
-                                .frame(minWidth: 132, minHeight: 132)
+                                .foregroundStyle(Color.stockedWhite)
+                                .monospacedDigit()
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.65)
+                                .padding(.horizontal, 18)
+                                .frame(width: diameter, height: diameter)
                                 .background {
                                     ZStack {
                                         Circle().stroke(Color.stockedWhite.opacity(0.10), lineWidth: 12)
                                         Circle()
                                             .trim(from: 0, to: CGFloat(store.stockPercent) / 100)
-                                            .stroke(Color.stockedSuccessInk, style: StrokeStyle(lineWidth: 12, lineCap: .round))
+                                            .stroke(reportSuccess, style: StrokeStyle(lineWidth: 12, lineCap: .round))
                                             .rotationEffect(.degrees(-90))
                                     }
                                 }
@@ -173,7 +180,7 @@ struct StatsView: View {
                     }
                     .buttonStyle(.plain)
                     .a11yButton("Kitchen Health, \(store.stockPercent) percent", hint: "Edit your kitchen goals")
-                    .sheet(isPresented: $showKitchenGoals) {
+                    .stockedSheet(isPresented: $showKitchenGoals) {
                         StockGoalsSetupView(existing: store.stockStaples,
                                             configured: store.stockGoalsConfigured)
                             .environment(session)
@@ -193,12 +200,13 @@ struct StatsView: View {
                                             .frame(width: 104, alignment: .leading)
                                         ZStack(alignment: .leading) {
                                             Capsule().fill(Color.stockedWhite.opacity(0.10)).frame(height: 7)
-                                            GeometryFreeBar(fraction: Double(comp.percent) / 100, color: Color.stockedSuccessInk)
+                                            GeometryFreeBar(fraction: Double(comp.percent) / 100, color: reportSuccess)
                                         }
                                         Text("\(comp.percent)%")
                                             .scaledFont(12, weight: .bold).monospacedDigit()
                                             .foregroundStyle(Color.stockedWhite.opacity(0.8))
-                                            .frame(width: 38, alignment: .trailing)
+                                            .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                                            .frame(minWidth: 38, alignment: .trailing)
                                     }
                                 }
                                 Text("Weighted \(store.kitchenHealthComponents.map { "\($0.name) \($0.weight)%" }.joined(separator: " · "))")
@@ -221,12 +229,13 @@ struct StatsView: View {
                                         .frame(width: 64, alignment: .leading)
                                     ZStack(alignment: .leading) {
                                         Capsule().fill(Color.stockedWhite.opacity(0.10)).frame(height: 7)
-                                        GeometryFreeBar(fraction: Double(pct) / 100, color: Color.stockedSuccessInk)
+                                        GeometryFreeBar(fraction: Double(pct) / 100, color: reportSuccess)
                                     }
                                     Text("\(pct)%")
                                         .scaledFont(12, weight: .bold).monospacedDigit()
                                         .foregroundStyle(Color.stockedWhite.opacity(0.8))
-                                        .frame(width: 38, alignment: .trailing)
+                                        .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                                            .frame(minWidth: 38, alignment: .trailing)
                                 }
                             }
                         }
@@ -236,9 +245,9 @@ struct StatsView: View {
                     HStack(spacing: 12) {
                         reportPanel("Meal Readiness") {
                             HStack(spacing: 0) {
-                                reportStat("\(mealsReady)", "Meals\nReady", Color.stockedSuccessInk)
+                                reportStat("\(mealsReady)", "Meals\nReady", reportSuccess)
                                 reportStat("\(mealsPlanned)", "Meals\nPlanned", Color.stockedGoldDark)
-                                reportStat("\(store.userRecipes.count)", "Recipes\nSaved", Color.stockedInfo)
+                                reportStat("\(store.userRecipes.count)", "Recipes\nSaved", reportInfo)
                             }
                         }
                     }
@@ -246,7 +255,7 @@ struct StatsView: View {
                         HStack(spacing: 0) {
                             reportStat("\(expiringToday)", "Expiring\nToday", .orange)
                             reportStat("\(expiringWeek)", "Expiring\nThis Week", Color.stockedGoldDark)
-                            reportStat("\(freshItems)", "Fresh\nItems", Color.stockedSuccessInk)
+                            reportStat("\(freshItems)", "Fresh\nItems", reportSuccess)
                         }
                     }
                     // Shopping readiness (mockup: includes next grocery run)
@@ -254,7 +263,7 @@ struct StatsView: View {
                         VStack(alignment: .leading, spacing: 6) {
                             HStack(spacing: 12) {
                                 Image(systemName: "cart").scaledFont(18)
-                                    .foregroundStyle(toBuyCount == 0 ? Color.stockedSuccessInk : Color.stockedAccentInk)
+                                    .foregroundStyle(toBuyCount == 0 ? reportSuccess : Color.stockedGoldDark)
                                 Text(toBuyCount == 0 ? "0 items to buy — you're all set!" : "\(toBuyCount) item\(toBuyCount == 1 ? "" : "s") to buy")
                                     .scaledFont(14, weight: .semibold)
                                     .foregroundStyle(Color.stockedWhite.opacity(0.9))
@@ -267,7 +276,7 @@ struct StatsView: View {
                     }
                     reportPanel("This Week Activity") {
                         HStack(spacing: 0) {
-                            reportStat("\(addedThisWeek)", "Items\nAdded", Color.stockedSuccessInk)
+                            reportStat("\(addedThisWeek)", "Items\nAdded", reportSuccess)
                             reportStat("\(usedThisWeek)", "Items\nUsed", Color.stockedGoldDark)
                             reportStat("\(expiredThisWeek)", "Items\nExpired", .red)
                         }
@@ -278,9 +287,9 @@ struct StatsView: View {
                     reportPanel("Saved This Month") {
                         VStack(alignment: .leading, spacing: 8) {
                             HStack(spacing: 0) {
-                                reportStat("\(usedThisMonthCount)", "Used, not\nwasted", Color.stockedSuccessInk)
+                                reportStat("\(usedThisMonthCount)", "Used, not\nwasted", reportSuccess)
                                 reportStat("\(savedRatePercent)%", "Use-it\nrate", Color.stockedGoldDark)
-                                reportStat(money(wastedValueThisMonthTotal), "Waste\ncost", wastedValueThisMonthTotal > 0 ? .orange : Color.stockedSuccessInk)
+                                reportStat(money(wastedValueThisMonthTotal), "Waste\ncost", wastedValueThisMonthTotal > 0 ? .orange : reportSuccess)
                             }
                             Text(savedCoachingLine)
                                 .scaledFont(10.5)
@@ -292,8 +301,8 @@ struct StatsView: View {
                         reportPanel("Spending") {
                             HStack(spacing: 0) {
                                 reportStat(money(spendThisWeek), "This\nWeek", Color.stockedGoldDark)
-                                reportStat(money(spendThisMonth), "This\nMonth", Color.stockedSuccessInk)
-                                reportStat(money(spendAllTime), "All\nTime", Color.stockedInfo)
+                                reportStat(money(spendThisMonth), "This\nMonth", reportSuccess)
+                                reportStat(money(spendAllTime), "All\nTime", reportInfo)
                             }
                         }
                     }
@@ -303,8 +312,8 @@ struct StatsView: View {
                             VStack(alignment: .leading, spacing: 8) {
                                 HStack(spacing: 0) {
                                     reportStat("\(n.cal)", "Calories\n(per serv.)", Color.stockedGoldDark)
-                                    reportStat("\(n.protein)g", "Protein", Color.stockedSuccessInk)
-                                    reportStat("\(n.carbs)g", "Carbs", Color.stockedInfo)
+                                    reportStat("\(n.protein)g", "Protein", reportSuccess)
+                                    reportStat("\(n.carbs)g", "Carbs", reportInfo)
                                     reportStat("\(n.fat)g", "Fat", .orange)
                                 }
                                 Text("From \(n.meals) cooked meal\(n.meals == 1 ? "" : "s") with nutrition data this week")

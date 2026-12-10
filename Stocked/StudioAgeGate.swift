@@ -32,7 +32,7 @@ struct StudioAgeGate: ViewModifier {
 
     func body(content: Content) -> some View {
         #if os(macOS)
-        content.sheet(isPresented: .constant(needsGate)) {
+        content.stockedSheet(isPresented: .constant(needsGate)) {
             gate.frame(minWidth: 460, minHeight: 420).interactiveDismissDisabled()
         }
         #else

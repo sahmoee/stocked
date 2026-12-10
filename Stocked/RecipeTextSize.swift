@@ -82,23 +82,24 @@ struct RecipeTextSizeControl: View {
         VStack(alignment: .leading, spacing: 8) {
             Label("Recipe Text Size", systemImage: "textformat.size")
                 .scaledFont(14, design: .serif).foregroundStyle(session.themeTextColor)
-            StockedEqualHeightGrid(items: RecipeTextSize.allCases, columns: 4, spacing: 6) { option in
+            StockedEqualHeightGrid(items: RecipeTextSize.allCases, columns: 2, spacing: 6) { option in
                     Button {
                         motion.animate(.selection, intent: .spatial) { prefs.size = option }
                         HapticManager.select()
                     } label: {
                         Text(option.label)
                             .scaledFont(12, weight: .bold)
-                            .foregroundStyle(prefs.size == option ? Color.stockedWhite : session.themeTextColor.opacity(0.7))
+                            .foregroundStyle(prefs.size == option ? Color.stockedBg : session.themeTextColor)
                             .padding(.horizontal, 11).padding(.vertical, 7)
                             .frame(maxWidth: .infinity, minHeight: 44, maxHeight: .infinity)
-                            .background(prefs.size == option ? Color.stockedGold : Color.clear)
+                            .background(prefs.size == option ? Color.selectedTabBackground : Color.clear)
                             .clipShape(Capsule())
                             .overlay(Capsule().stroke(
                                 prefs.size == option ? Color.clear : session.themeTextColor.opacity(0.18),
                                 lineWidth: 1))
                     }
                     .buttonStyle(.plain)
+                    .accessibilityAddTraits(prefs.size == option ? .isSelected : [])
             }
             // Live preview so the effect is obvious before leaving Settings.
             Text("Simmer for 10 minutes, stirring occasionally.")
@@ -190,12 +191,54 @@ struct TimedStepRow: View {
     let stepNumber: Int
     let stepText: String
     let timerEngine: StepTimerEngine
+    var style: Style = .badge
+
+    enum Style { case badge, eyebrow }
 
     private var stepIndex: Int { stepNumber - 1 }
     private var detectedSeconds: Int? { StepTimerEngine.detectSeconds(in: stepText) }
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
+            if style == .eyebrow {
+                eyebrowStep
+            } else {
+                badgeStep
+            }
+            readAloudButton
+        }
+    }
+
+    /// Magazine layout: a small "STEP N" label over the step text.
+    private var eyebrowStep: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Text("STEP \(stepNumber)")
+                    .font(.footnote.weight(.bold))
+                    .kerning(0.5)
+                    .foregroundStyle(session.themeTextColor)
+                if timerEngine.timers[stepIndex]?.isFinished == true {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.footnote)
+                        .foregroundStyle(Color.stockedGreen)
+                        .accessibilityLabel("Timer finished")
+                }
+            }
+            Text(stepText)
+                .font(.stockedSystem(size: RecipeTextPrefs.shared.scaled(16)))
+                .foregroundStyle(session.themeTextColor)
+                .fixedSize(horizontal: false, vertical: true)
+            if detectedSeconds != nil || timerEngine.timers[stepIndex] != nil {
+                StepTimerChip(stepIndex: stepIndex,
+                              stepText: stepText,
+                              detectedSeconds: detectedSeconds,
+                              timerEngine: timerEngine)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder private var badgeStep: some View {
             ZStack {
                 Circle()
                     .fill(timerEngine.timers[stepIndex]?.isFinished == true ? Color.stockedGreen : Color.stockedGold)
@@ -221,8 +264,11 @@ struct TimedStepRow: View {
                 }
             }
             Spacer(minLength: 0)
-            // #C5 read-aloud — one tap speaks the step for flour-covered hands;
-            // tap again (or another step) to stop.
+    }
+
+    // #C5 read-aloud — one tap speaks the step for flour-covered hands;
+    // tap again (or another step) to stop.
+    private var readAloudButton: some View {
             Button {
                 SpeechReader.shared.toggle(id: "\(timerEngine.recipeTitle)-\(stepNumber)", text: stepText)
             } label: {
@@ -236,7 +282,6 @@ struct TimedStepRow: View {
             }
             .buttonStyle(.plain)
             .a11yButton(SpeechReader.shared.speakingID == "\(timerEngine.recipeTitle)-\(stepNumber)" ? "Stop reading step \(stepNumber)" : "Read step \(stepNumber) aloud")
-        }
     }
 }
 

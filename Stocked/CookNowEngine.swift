@@ -101,6 +101,7 @@ nonisolated struct IngredientResolution: Identifiable, Codable, Sendable, Equata
     let name: String
     let amount: String          // human-readable display amount (already source-of-truth)
     let status: Status
+    var measuredShortfall: String? = nil
 
     var isUnresolvedRequired: Bool {
         switch status {
@@ -126,7 +127,16 @@ nonisolated struct ClassifiedRecipe: Identifiable, Codable, Sendable, Equatable 
     /// A recipe that touches reservations is never presented as fully safe —
     /// it is "ready if plans change", and surfaces label/demote it accordingly.
     var usesReserved: [String] = []
+    /// 0…1 use-soon tie-breaker (see UseUpScore). Optional so results persisted before it existed decode.
+    var useUpScore: Double? = nil
     var usesReservedIngredients: Bool { !usesReserved.isEmpty }
+    /// Keep genuinely ready choices distinct from incomplete and reserved meals.
+    var canShowReadyWithoutPlanChanges: Bool {
+        readiness.isReadyNow && !usesReservedIngredients &&
+            unresolvedCount == 0 && reviewCount == 0 &&
+            (exactCount > 0 || substitutionCount > 0)
+    }
+
 
     var id: UUID { recipe.id }
 
@@ -156,6 +166,12 @@ nonisolated struct ClassifiedRecipe: Identifiable, Codable, Sendable, Equatable 
             || (unresolvedCount > 0 && unresolvedCount <= 2))
     }
 
+    /// A real, diet-eligible candidate which has a gap or uses reserved stock.
+    var isClosestCookNowOption: Bool {
+        readiness != .excluded && readiness != .swapNeedsReview
+            && (unresolvedCount > 0 || usesReservedIngredients)
+    }
+
     /// The unresolved required ingredient names, for grocery + missing-item UI.
     var missingNames: [String] {
         resolutions.compactMap { if case .missing = $0.status { return $0.name }; return nil }
@@ -166,7 +182,11 @@ nonisolated struct ClassifiedRecipe: Identifiable, Codable, Sendable, Equatable 
     var availabilityGapsSummary: String {
         var parts: [String] = []
         if missingCount > 0 {
-            parts.append("Missing \(missingCount): \(missingNames.prefix(2).map { $0.displayNormalized }.joined(separator: ", "))")
+            let missing = resolutions.filter { $0.status == .missing }.prefix(2).map { line in
+                let name = line.name.displayNormalized
+                return line.measuredShortfall.map { "\(name) (\($0))" } ?? name
+            }
+            parts.append("Missing \(missingCount): \(missing.joined(separator: ", "))")
         }
         let uncertain = resolutions.compactMap { resolution -> String? in
             if case .unconfirmed = resolution.status { return resolution.name.displayNormalized }
@@ -204,11 +224,11 @@ nonisolated struct CookNowMetrics: Codable, Sendable, Equatable {
     var exactReady: Int = 0            // recipes at .exact
     var readyWithSwaps: Int = 0        // recipes at .readyWithSwap
     var readyWithinTwo: Int = 0        // recipes with 1–2 unresolved after substitutions
-    var almostReady: Int = 0           // recipes missing 3+
+    var almostReady: Int = 0           // diet-eligible closest matches
     var morePossibilities: Int = 0     // retained for compatibility; same 3+ population
 
-    /// Product rule: ready means no more than two unresolved ingredients after swaps.
-    var readyNowTotal: Int { exactReady + readyWithSwaps + readyWithinTwo }
+    /// Only recipes ready without first buying, checking or unreserving anything.
+    var readyNowTotal: Int { exactReady + readyWithSwaps }
 
     /// Breakdown line, e.g. "8 exact · 4 with substitutions". Empty when there
     /// is nothing to break down.
@@ -217,7 +237,6 @@ nonisolated struct CookNowMetrics: Codable, Sendable, Equatable {
         var parts: [String] = []
         if exactReady > 0 { parts.append("\(exactReady) exact") }
         if readyWithSwaps > 0 { parts.append("\(readyWithSwaps) with substitutions") }
-        if readyWithinTwo > 0 { parts.append("\(readyWithinTwo) need 1–2 items") }
         return parts.joined(separator: " · ")
     }
 
@@ -240,9 +259,9 @@ nonisolated struct CookNowEngine: Sendable {
 
     // Snapshot inputs
     private let recipes: [UserRecipe]
-    private let inventoryNames: [String]           // in-stock item names (effectiveLevel > 0)
     private let allergens: [String]                // active, non-empty
     private let dislikes: [String]                 // household member dislikes/allergies, non-empty
+    private let quantityInventory: [LocalInventoryItem]?
     private let confirmedSubs: Set<String>         // session-confirmed "ingredient→substitute" keys
     private let overrides: [String: IngredientOverride]  // meal-only Kitchen Check corrections
 
@@ -274,14 +293,24 @@ nonisolated struct CookNowEngine: Sendable {
          allergens: [String] = [],
          dislikes: [String] = [],
          confirmedSubstitutions: Set<String> = [],
-         overrides: [String: IngredientOverride] = [:]) {
+         overrides: [String: IngredientOverride] = [:],
+         quantityInventory: [LocalInventoryItem]? = nil) {
         self.recipes = recipes
-        self.inventoryNames = inStockNames
-        self.inStockIndex = KitchenAvailability.index(
-            for: Set(inStockNames.map { $0.lowercased().trimmingCharacters(in: .whitespaces) })
-        )
-        self.allergens = allergens.map { $0.lowercased().trimmingCharacters(in: .whitespaces) }.filter { $0.count > 1 }
-        self.dislikes = dislikes.map { $0.lowercased().trimmingCharacters(in: .whitespaces) }.filter { $0.count > 1 }
+        let rules = DietaryGuard.Rules(allergens: allergens, dislikes: dislikes)
+        func safeStockName(_ name: String) -> Bool {
+            !DietaryGuard.isExcluded(ingredientLines: [name], rules: rules)
+        }
+        let now = Date()
+        let safeInventory = quantityInventory.map { inventory in
+            KitchenAvailability.availableItems(in: inventory).filter {
+                $0.quantity > 0 && ($0.expirationDate.map { $0 >= now } ?? true) && safeStockName($0.name)
+            }
+        }
+        let safeNames = safeInventory?.map(\.name) ?? inStockNames.filter(safeStockName)
+        self.inStockIndex = KitchenAvailability.index(for: Set(safeNames.map(Self.ingredientKey)))
+        self.allergens = rules.allergens
+        self.dislikes = rules.dislikes
+        self.quantityInventory = safeInventory
         self.confirmedSubs = confirmedSubstitutions
         self.overrides = overrides
     }
@@ -309,6 +338,10 @@ nonisolated struct CookNowEngine: Sendable {
         "\(ingredient.lowercased().trimmingCharacters(in: .whitespaces))::\(substitute.lowercased().trimmingCharacters(in: .whitespaces))"
     }
 
+    private static func ingredientKey(_ name: String) -> String {
+        name.lowercased().trimmingCharacters(in: .whitespaces)
+    }
+
     // MARK: Substitute resolution
 
     /// The engine cannot reach the store's `inStockSubstitutes`, so it accepts a
@@ -325,7 +358,9 @@ nonisolated struct CookNowEngine: Sendable {
     // cautious of the three — see DietaryGuard.
     private func isExcluded(_ recipe: UserRecipe) -> Bool {
         DietaryGuard.isExcluded(
-            ingredientLines: recipe.ingredients.map(\.name),
+            ingredientLines: recipe.ingredients.map {
+                [$0.name, $0.amount, $0.prep, $0.notes].compactMap { $0 }.joined(separator: " ")
+            },
             title: recipe.title,
             rules: DietaryGuard.Rules(allergens: allergens, dislikes: dislikes)
         )
@@ -345,6 +380,7 @@ nonisolated struct CookNowEngine: Sendable {
             return ClassifiedRecipe(recipe: recipe, readiness: .excluded, resolutions: res)
         }
 
+        let rules = DietaryGuard.Rules(allergens: allergens, dislikes: dislikes)
         var resolutions: [IngredientResolution] = []
         resolutions.reserveCapacity(recipe.ingredients.count)
 
@@ -357,7 +393,7 @@ nonisolated struct CookNowEngine: Sendable {
             // "I have this" resolves it, "I'm out"/"not enough" removes the direct
             // stock claim (substitutes below may still apply), "not sure" surfaces
             // as visible uncertainty and conservatively counts against readiness.
-            let ov = overrides[ing.name.lowercased().trimmingCharacters(in: .whitespaces)]
+            let ov = overrides[Self.ingredientKey(ing.name)]
             switch ov {
             case .haveIt, .enough:
                 resolutions.append(.init(name: ing.name, amount: ing.amount, status: .inStock))
@@ -374,7 +410,9 @@ nonisolated struct CookNowEngine: Sendable {
             }
             // Not directly in stock — look for an in-stock substitute.
             let subs = resolveSubstitutes(ing.name)
-            if let sub = subs.first {
+            if let sub = subs.first(where: {
+                nameInStock($0) && !DietaryGuard.isExcluded(ingredientLines: [$0], rules: rules)
+            }) {
                 let key = Self.substitutionKey(ingredient: ing.name, substitute: sub)
                 if confirmedSubs.contains(key) {
                     resolutions.append(.init(name: ing.name, amount: ing.amount, status: .substituted(with: sub)))
@@ -386,6 +424,35 @@ nonisolated struct CookNowEngine: Sendable {
             resolutions.append(.init(name: ing.name, amount: ing.amount, status: .missing))
         }
 
+        if let inventory = quantityInventory {
+            // Reuse Finder's per-recipe pool so repeated lines can't spend the
+            // same inventory twice. Explicit meal-only confirmations still win.
+            let directIndices = resolutions.indices.filter { index in
+                guard resolutions[index].status == .inStock else { return false }
+                let key = Self.ingredientKey(resolutions[index].name)
+                return overrides[key] == nil
+            }
+            if !directIndices.isEmpty {
+                let lines = FinderData.quantityLines(directIndices.map { recipe.ingredients[$0] }, inventory: inventory)
+                for (index, match) in zip(directIndices, lines) {
+                    let row = resolutions[index]
+                    switch match.line {
+                    case .covered:
+                        break
+                    case .verifyQuantity:
+                        resolutions[index] = .init(name: row.name, amount: row.amount, status: .unconfirmed)
+                    case .missingUnmeasured:
+                        resolutions[index] = .init(name: row.name, amount: row.amount, status: .missing)
+                    case let .shortfall(family, amount):
+                        let unit = family == "weight" ? "g" : family == "volume" ? "mL" : ""
+                        let rounded = (amount * 100).rounded(.up) / 100
+                        let display = unit.isEmpty ? rounded.clean : "\(rounded.clean) \(unit)"
+                        resolutions[index] = .init(name: row.name, amount: row.amount, status: .missing,
+                                                   measuredShortfall: display)
+                    }
+                }
+            }
+        }
         let readiness = tier(for: resolutions)
         return ClassifiedRecipe(recipe: recipe, readiness: readiness, resolutions: resolutions)
     }
@@ -446,15 +513,14 @@ nonisolated struct CookNowEngine: Sendable {
     static func metrics(from classified: [ClassifiedRecipe]) -> CookNowMetrics {
         var m = CookNowMetrics()
         for c in classified {
-            switch c.readiness {
-            case .exact:            m.exactReady += 1
-            case .readyWithSwap:    m.readyWithSwaps += 1
-            case .missingOne, .missingTwo: m.readyWithinTwo += 1
-            case .missingMany:
-                if c.unresolvedCount >= 3 { m.almostReady += 1 }
-                m.morePossibilities += 1
-            case .swapNeedsReview: m.readyWithSwaps += 1
-            case .excluded: break
+            if c.canShowReadyWithoutPlanChanges {
+                if c.readiness == .exact { m.exactReady += 1 }
+                if c.readiness == .readyWithSwap { m.readyWithSwaps += 1 }
+            }
+            if c.isClosestCookNowOption {
+                m.almostReady += 1
+                if (1...2).contains(c.unresolvedCount) { m.readyWithinTwo += 1 }
+                if c.unresolvedCount >= 3 { m.morePossibilities += 1 }
             }
         }
         return m

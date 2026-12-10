@@ -110,7 +110,7 @@ struct ExportDataButton: View {
             Label("Export inventory & grocery list (CSV)", systemImage: "square.and.arrow.up")
         }
         #if canImport(UIKit)
-        .sheet(isPresented: $showShare) { ShareSheet(items: shareItems) }
+        .stockedSheet(isPresented: $showShare) { ShareSheet(items: shareItems) }
         #endif
     }
 }

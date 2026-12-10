@@ -32,7 +32,7 @@ nonisolated struct QADiagnosticsReport: Sendable {
     var identity: QAReportIdentity?
 
     var violationCount: Int { sections.flatMap(\.rows).filter { $0.status == .violation }.count }
-    var blockedCount: Int   { sections.flatMap(\.rows).filter { $0.status == .blocked }.count }
+    var blockedCount: Int { sections.flatMap(\.rows).filter { $0.status == .blocked }.count }
     var verdict: String {
         violationCount == 0
             ? "PASS — no violations (\(blockedCount) check(s) lacked data)"

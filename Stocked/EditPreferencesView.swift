@@ -68,7 +68,7 @@ struct EditPreferencesView: View {
                     }
                     .buttonStyle(.plain)
                     .listRowBackground(Color.clear)
-                    .sheet(isPresented: $showKitchenGoals) {
+                    .stockedSheet(isPresented: $showKitchenGoals) {
                         StockGoalsSetupView(existing: session.guestStore.stockStaples,
                                             configured: session.guestStore.stockGoalsConfigured)
                             .environment(session)

@@ -255,7 +255,7 @@ private func parseCatalogCSV(url: URL) throws -> [CatalogRecipe] {
         let title = row[t].trimmingCharacters(in: .whitespaces)
         guard !title.isEmpty else { return nil }
 
-        let rawIngr   = ingrIdx.flatMap  { $0 < row.count ? row[$0] : nil } ?? ""
+        let rawIngr   = ingrIdx.flatMap { $0 < row.count ? row[$0] : nil } ?? ""
         let cleanIngr = cleanIdx.flatMap { $0 < row.count ? row[$0] : nil } ?? ""
         let ingredients = parsePythonList(cleanIngr.isEmpty ? rawIngr : cleanIngr)
 

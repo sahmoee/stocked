@@ -24,7 +24,7 @@ enum StockedToastStyle: Equatable {
     var icon: String {
         switch self {
         case .success: return "checkmark.circle.fill"
-        case .info:    return "sparkles"
+        case .info:    return "info.circle"
         case .undo:    return "trash"
         case .warning: return "exclamationmark.triangle.fill"
         }
@@ -44,6 +44,8 @@ struct StockedToast: Identifiable, Equatable {
     var message: String
     var style: StockedToastStyle
     var undoTitle: String = "Undo"
+    var localAddPendingOperationIDs: Set<UUID>? = nil
+    var isLocalAdd: Bool { localAddPendingOperationIDs != nil }
     // Stored as an optional box so Equatable still works (closures aren't Equatable).
     fileprivate var action: ActionBox? = nil
 
@@ -69,6 +71,7 @@ final class ToastCenter {
 
     private(set) var current: StockedToast? = nil
     private var dismissTask: Task<Void, Never>? = nil
+    @ObservationIgnored private var animatedLocalAddID: UUID?
 
     /// A neutral confirmation that the app did something on the user's behalf (#13).
     func info(_ message: String, duration: Double = 2.4) {
@@ -94,27 +97,45 @@ final class ToastCenter {
                              action: ActionBox(onUndo)), duration: duration)
     }
 
+    func itemAdded(_ message: String, pendingOperationIDs: Set<UUID>,
+                   onUndo: @escaping () -> Void) {
+        present(StockedToast(message: message, style: .undo,
+                             localAddPendingOperationIDs: pendingOperationIDs, action: ActionBox(onUndo)),
+                duration: StockedUI.undoToastDuration)
+    }
+
+    func claimLocalAddAnimation(id: UUID) -> Bool {
+        guard current?.id == id, animatedLocalAddID != id else { return false }
+        animatedLocalAddID = id
+        return true
+    }
+
     func dismiss() {
         dismissTask?.cancel()
-        withAnimation(UIAccessibility.isReduceMotionEnabled ? nil : StockedMotion.Spring.navigation.animation) {
+        // Clear the toast quickly without changing how long its action stays available.
+        withAnimation(current?.isLocalAdd == true ? nil : StockedMotion.ui(.press)) {
             current = nil
         }
     }
 
-    fileprivate func performUndo() {
-        current?.action?.run()
+    func performUndo() {
+        guard let toast = current, let action = toast.action else { return }
+        action.run()
+        // The undo can be rejected by a newer shared edit and replace this toast
+        // with an explanation. Leave the replacement and its timer alone.
+        guard current?.id == toast.id else { return }
         HapticManager.success()
         dismiss()
     }
 
     private func present(_ toast: StockedToast, duration: Double) {
         dismissTask?.cancel()
-        withAnimation(UIAccessibility.isReduceMotionEnabled ? nil : StockedMotion.Spring.navigation.animation) {
+        withAnimation(toast.isLocalAdd ? nil : StockedMotion.ui(.navigation)) {
             current = toast
         }
-        if toast.style == .success { HapticManager.success() }
+        if toast.style == .success || toast.isLocalAdd { HapticManager.success() }
         else { HapticManager.light() }
-        announceAccessibilityStatus(toast.message)
+        announceAccessibilityStatus(toast.style == .undo ? "\(toast.message). Undo available." : toast.message)
         dismissTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: UInt64(duration * 1_000_000_000))
             guard !Task.isCancelled else { return }
@@ -128,52 +149,100 @@ final class ToastCenter {
 
 struct StockedToastOverlay: View {
     @Environment(ToastCenter.self) private var center
+    @Environment(\.stockedLayout) private var layout
     /// Bottom inset so the toast clears the global bottom navigation.
     var bottomInset: CGFloat = StockedUI.navHeight + 52
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            Color.clear
-            if let toast = center.current {
-                HStack(spacing: 12) {
-                    Image(systemName: toast.style.icon)
-                        .scaledFont(15, weight: .semibold)
-                        .foregroundStyle(toast.style == .undo ? Color.stockedWhite.opacity(0.7) : toast.style.tint)
-                        .a11yDecorative()
-                    Text(toast.message)
-                        .scaledFont(13, weight: .semibold)
-                        .foregroundStyle(.white)
-                        .fixedSize(horizontal: false, vertical: true)
+        if let toast = center.current {
+                let arrangement = layout.isAccessibilityText
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                    : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
+                arrangement {
+                    if toast.isLocalAdd {
+                        StockedLocalAddCheckmark(toastID: toast.id)
+                    } else {
+                        Image(systemName: toast.style.icon)
+                            .scaledFont(15, weight: .semibold)
+                            .foregroundStyle(toast.style == .undo ? Color.stockedWhite.opacity(0.7) : toast.style.tint)
+                            .a11yDecorative()
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(toast.message)
+                            .scaledFont(13, weight: .semibold)
+                            .foregroundStyle(.white)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if let ids = toast.localAddPendingOperationIDs, !ids.isEmpty {
+                            StockedLocalAddSyncStatus(operationIDs: ids)
+                        }
+                    }
                     if toast.style == .undo {
                         Button { center.performUndo() } label: {
                             Text(toast.undoTitle)
                                 .scaledFont(13, weight: .bold)
                                 .foregroundStyle(Color.stockedGoldDark)
+                                .padding(.horizontal, 6)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(StockedTactileButtonStyle())
                         .a11yButton(toast.undoTitle, hint: "Reverses the last action")
                     }
                 }
-                .padding(.horizontal, 16).padding(.vertical, 11)
-                .background(Color.stockedCharcoal)
-                .clipShape(Capsule())
-                .shadow(color: .black.opacity(0.28), radius: 12, y: 5)
+                .padding(.horizontal, 16)
+                .padding(.vertical, toast.style == .undo ? (layout.isAccessibilityText ? 12 : 2) : 11)
+                .stockedLift(RoundedRectangle(cornerRadius: 18, style: .continuous),
+                             fill: .stockedCharcoal, elevation: .featured, dark: true)
                 .padding(.horizontal, 24)
                 .padding(.bottom, bottomInset)
                 .transition(.stockedMove(edge: .bottom).combined(with: .opacity))
-                .accessibilityElement(children: .combine)
-                .accessibilityAddTraits(.isModal)
-            }
+                .accessibilityElement(children: toast.style == .undo ? .contain : .combine)
+                .allowsHitTesting(toast.style == .undo)
         }
-        .allowsHitTesting(center.current?.style == .undo)   // only the undo toast needs taps
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+private struct StockedLocalAddCheckmark: View {
+    @Environment(ToastCenter.self) private var center
+    @Environment(\.stockedMotion) private var motion
+    let toastID: UUID
+    @State private var effectTrigger = 0
+
+    var body: some View {
+        Image(systemName: "checkmark.circle.fill")
+            .scaledFont(15, weight: .semibold)
+            .foregroundStyle(Color.stockedGreen)
+            .symbolEffect(.bounce, options: .nonRepeating, value: effectTrigger)
+            .a11yDecorative()
+            .task(id: toastID) {
+                guard !Task.isCancelled, motion.permitsDecorativeMotion,
+                      center.claimLocalAddAnimation(id: toastID) else { return }
+                effectTrigger += 1
+            }
+    }
+}
+
+/// Only the exact outstanding operations created by this save can display a sync status.
+/// Acknowledgment, removal, or coalescing clears the hint without claiming delivery.
+private struct StockedLocalAddSyncStatus: View {
+    let operationIDs: Set<UUID>
+
+    var body: some View {
+        if HouseholdSync.shared.pendingOps.contains(where: { operationIDs.contains($0.id) }) {
+            Text("Household sync pending")
+                .scaledFont(12)
+                .foregroundStyle(Color.white.opacity(0.85))
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 }
 
 extension View {
     /// Adds the app-wide toast overlay. Apply once near the root of the live shell.
     func stockedToasts(bottomInset: CGFloat = StockedUI.navHeight + 52) -> some View {
-        overlay(StockedToastOverlay(bottomInset: bottomInset).environment(ToastCenter.shared))
+        overlay(alignment: .bottom) {
+            StockedToastOverlay(bottomInset: bottomInset).environment(ToastCenter.shared)
+        }
     }
 }
 

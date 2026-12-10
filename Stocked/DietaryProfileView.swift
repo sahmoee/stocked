@@ -124,13 +124,11 @@ struct DietaryProfileView: View {
                     Text("Recipes containing these are hidden by default in the recipe browser — the shield button there can show them again for one session.")
                         .scaledFont(11.5)
                         .foregroundStyle(session.themeSecondaryText)
-
                 }
                 .padding(.horizontal, 20).padding(.vertical, 12)
             }
         }
-        .navigationTitle("Dietary Profile")
-        .navigationBarTitleDisplayMode(.inline)
+        .stockedInlineTitle("Dietary Profile")
     }
 }
 
@@ -191,8 +189,7 @@ struct BrandPreferencesEditorView: View {
                 .padding(.top, 12)
             }
         }
-        .navigationTitle("Brand Preferences")
-        .navigationBarTitleDisplayMode(.inline)
+        .stockedInlineTitle("Brand Preferences")
     }
 
     private func brandRow(_ profile: BrandProfile) -> some View {

@@ -99,8 +99,6 @@ struct InventoryHubView: View {
     @State private var seeding = false
     @State private var showAddItem = false
     @State private var showAIAssistant = false
-    @AppStorage("stocked.aiKitchenNotified") private var aiKitchenNotified = false
-    @State private var showAIKitchenNotifyAlert = false
     // Weekly plan strip (mirrors the full Inventory list) — tap opens the day's planner.
     @State private var plannerDayIndex: Int? = nil
     @State private var planToast: String? = nil
@@ -170,23 +168,25 @@ struct InventoryHubView: View {
         .navigationDestination(item: $referenceZone) { zone in InventoryView(initialZone: zone) }
         .navigationDestination(isPresented: $showLowStock) { LowStockReportView().stockedScreen() }
         .navigationDestination(isPresented: $showLeftovers) { LeftoversView().stockedScreen() }
-        .navigationDestination(isPresented: $goExpiringList) { ExpiringSoonListView() }
-        .navigationDestination(isPresented: $goCookFromInventory) {
-            CookNowResultsView(focus: .readyFirst)
+        .stockedSheet(isPresented: $goExpiringList) {
+            StockedContextSheet { ExpiringSoonListView() }
+        }
+        .stockedSheet(isPresented: $goCookFromInventory) {
+            StockedContextSheet { CookNowResultsView(focus: .readyFirst) }
         }
         .navigationDestination(item: $selectedCategory) { cat in
             CategoryItemsView(category: cat)
         }
-        .sheet(isPresented: $showAddItem) {
+        .stockedSheet(isPresented: $showAddItem) {
             AddItemSheet(defaultZone: "Fridge").environment(session)
         }
-        .sheet(isPresented: $showAIAssistant) {
+        .stockedSheet(isPresented: $showAIAssistant) {
             AIInventoryAssistantView().environment(session)
         }
-        .sheet(isPresented: $showStatusDetails) {
+        .stockedSheet(isPresented: $showStatusDetails) {
             InventoryDetailsSheet().environment(session)
         }
-        .sheet(item: Binding(get: { plannerDayIndex.map { PlannerDay(id: $0) } },
+        .stockedSheet(item: Binding(get: { plannerDayIndex.map { PlannerDay(id: $0) } },
                              set: { plannerDayIndex = $0?.id })) { day in
             NavigationStack {
                 CookLaterWorkspaceView(context: .direct(day: day.id, source: .inventory))
@@ -290,13 +290,14 @@ struct InventoryHubView: View {
                 VStack(alignment: .leading, spacing: 5) {
                     Text(title).font(.stockedSerif(17 * referenceScale, weight: .semibold, relativeTo: .headline))
                         .foregroundStyle(session.themeTextColor)
-                    Text("\(count) items").font(.stockedSerif(12 * referenceScale, relativeTo: .subheadline))
-                        .foregroundStyle(referenceGold)
+                    Text(count == 1 ? "1 item" : "\(count) items")
+                        .font(.stockedSans(13 * referenceScale, relativeTo: .subheadline))
+                        .foregroundStyle(session.themeSecondaryText)
                 }.fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
                 referenceArrow
             }.frame(maxWidth: .infinity, minHeight: 68 * referenceScale, alignment: .leading)
-        }.buttonStyle(.plain)
+        }.buttonStyle(StockedTactileButtonStyle())
             .accessibilityLabel("\(title), \(count) items")
     }
 
@@ -330,8 +331,9 @@ struct InventoryHubView: View {
             VStack(alignment: .leading, spacing: 4) {
                 InventoryReferenceArtwork(cell: cell)
                     .aspectRatio(1.25, contentMode: .fit)
+                    .frame(maxWidth: .infinity, alignment: .center)
                     .accessibilityHidden(true)
-                Text(title).font(.stockedSerif(13 * referenceScale, weight: .semibold, relativeTo: .headline))
+                Text(title).font(.stockedSerif(14 * referenceScale, weight: .semibold, relativeTo: .headline))
                     .fixedSize(horizontal: false, vertical: true)
                 Text(detail.replacingOccurrences(of: "\n", with: " "))
                     .font(.stockedSans(10.5 * referenceScale, relativeTo: .caption))
@@ -346,8 +348,8 @@ struct InventoryHubView: View {
             .foregroundStyle(session.themeTextColor)
             .padding(10 * referenceScale)
             .frame(maxWidth: .infinity, minHeight: 143 * referenceScale, maxHeight: .infinity, alignment: .topLeading)
-            .stockedPastelCard(radius: 16)
-        }.buttonStyle(.plain)
+            .stockedPastelCard(radius: 16, elevation: cell == 4 ? .action : .flat)
+        }.buttonStyle(StockedTactileButtonStyle())
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(title)
             .accessibilityValue(detail.replacingOccurrences(of: "\n", with: " "))
@@ -356,8 +358,7 @@ struct InventoryHubView: View {
 
     private var referenceAI: some View {
         Button {
-            aiKitchenNotified = true
-            showAIKitchenNotifyAlert = true
+            showAIAssistant = true
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: "sparkles")
@@ -367,10 +368,10 @@ struct InventoryHubView: View {
                     .overlay(Circle().stroke(referenceGold, lineWidth: 1))
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Organize with Stocked AI").font(.stockedSerif(14 * referenceScale, weight: .semibold, relativeTo: .headline))
-                    Text("Sort and tidy your kitchen for you.").font(.stockedSerif(11 * referenceScale, relativeTo: .caption))
+                    Text("Scan your kitchen and review suggested changes.").font(.stockedSerif(11 * referenceScale, relativeTo: .caption))
                 }
                 Spacer(minLength: 0)
-                Text(aiKitchenNotified ? "You're in!" : "Notify me")
+                Text("Open")
                     .font(.stockedSerif(12 * referenceScale, weight: .semibold, relativeTo: .subheadline))
                     .foregroundStyle(session.isDarkMode ? Color.stockedCharcoal : .stockedWhite)
                     .padding(.horizontal, 12).padding(.vertical, 8)
@@ -382,13 +383,10 @@ struct InventoryHubView: View {
             .stockedPastelCard(fill: StockedPastel.oat(session.isDarkMode), radius: 15)
         }
         .buttonStyle(.plain)
-        .alert("You're on the list!", isPresented: $showAIKitchenNotifyAlert) {
-            Button("Got it", role: .cancel) {}
-        } message: {
-            Text("We'll let you know when Stocked AI is ready to organize your kitchen.")
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(aiKitchenNotified ? "Organize with Stocked AI, you're on the list" : "Organize with Stocked AI, notify me")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Organize with Stocked AI")
+        .accessibilityHint("Opens Inventory Assistant. Nothing changes until you approve.")
+        .accessibilityIdentifier("stocked.inventory.openAssistant")
     }
 
     @ViewBuilder
@@ -1042,7 +1040,7 @@ private struct InventoryUseFirstCard: View {
             }
         }
         .buttonStyle(.plain)
-        .sheet(isPresented: $showEdit) { EditItemSheet(item: item).environment(session) }
+        .stockedSheet(isPresented: $showEdit) { EditItemSheet(item: item).environment(session) }
         .accessibilityLabel("\(item.name.displayNormalized), \(urgency)")
     }
 }
@@ -1090,7 +1088,7 @@ private struct ExpiringPreviewRow: View {
             .padding(.horizontal, 14).padding(.vertical, 13)
         }
         .buttonStyle(.plain)
-        .sheet(isPresented: $showEdit) { EditItemSheet(item: item) }
+        .stockedSheet(isPresented: $showEdit) { EditItemSheet(item: item) }
     }
 }
 
@@ -1375,7 +1373,7 @@ struct CategoryItemsView: View {
             .padding(.horizontal, 20)
             .padding(.bottom, 12)
         }
-        .sheet(item: Binding(get: { editItemID.map { EditTarget(id: $0) } },
+        .stockedSheet(item: Binding(get: { editItemID.map { EditTarget(id: $0) } },
                              set: { editItemID = $0?.id })) { target in
             if let item = session.guestStore.inventoryItems.first(where: { $0.id == target.id }) {
                 EditItemSheet(item: item).environment(session)
@@ -1460,9 +1458,9 @@ struct ExpiringSoonListView: View {
 
                 if items.isEmpty {
                     StockedEmptyState(icon: "checkmark.seal",
-                                      title: "All clear",
-                                      subtitle: "Nothing is expiring in the next week.")
-                        .padding(.top, 40)
+                                      title: "Nothing Expiring Soon",
+                                      subtitle: "Nothing in your kitchen needs using in the next week.")
+                        .padding(.top, 12)
                 } else {
                     VStack(spacing: 10) {
                         ForEach(items) { item in

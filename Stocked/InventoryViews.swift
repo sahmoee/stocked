@@ -200,7 +200,7 @@ struct ReceiptReviewView: View {
                         .padding(.horizontal, 24)
 
                     receiptSectionHeader("Confirmed (\(confirmed.count))", color: session.themeTextColor.opacity(0.5))
-                    ForEach(confirmed)  { item in ReceiptRow(item: item, isConfirmed: true)  }
+                    ForEach(confirmed) { item in ReceiptRow(item: item, isConfirmed: true)  }
 
                     if !unresolved.isEmpty {
                         receiptSectionHeader("Needs Review (\(unresolved.count))", color: session.themeTextColor.opacity(0.5))

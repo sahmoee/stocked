@@ -4,9 +4,9 @@
 // "See meals" / "See All Options" / "More Possibilities". One list, real
 // classification, honest sections:
 //
-//   Ready now         — two or fewer unresolved after in-stock substitutions
+//   Ready now         — zero unresolved after safe in-stock substitutions
 //   Swaps to review   — one confirmation away from ready
-//   Almost ready      — missing 3+ items after substitutions (fewest first)
+//   Closest matches   — small shortages or ingredients reserved for another meal
 //   More possibilities— missing 3+ (closest first), collapsed by default
 //                       unless the caller focuses it
 //
@@ -33,8 +33,7 @@ struct CookNowResultsView: View {
     @State private var openRecipe: UserRecipe? = nil
     @State private var goRecipe = false
     @State private var showMore = false
-    @State private var isGeneratingRecipe = false
-    @State private var generationMessage: String?
+    @State private var showInventoryRecipe = false
     @State private var contentKind = ContentKind.food
     // RL-004 — Cook Anyway review for recipes that touch meal-plan reservations.
     @State private var overridePayload: ReservationOverridePayload? = nil
@@ -55,7 +54,7 @@ struct CookNowResultsView: View {
                     .padding(.horizontal, CookStyle.screenHPad)
                 }
 
-                if focus == .readyFirst {
+                if focus == .readyFirst && RecipeGeneratorAI.isOnDeviceAvailable {
                     inventoryRecipeButton
                 }
 
@@ -75,6 +74,7 @@ struct CookNowResultsView: View {
                     if focus == .almostFirst {
                         almostSection
                         readySection
+                        moreSection(expanded: showMore || !hasCloserRecipes)
                     } else if focus == .morePossibilities {
                         moreSection(expanded: true)
                         almostSection
@@ -83,14 +83,12 @@ struct CookNowResultsView: View {
                         readySection
                         reviewSection
                         almostSection
+                        moreSection(expanded: showMore || !hasCloserRecipes)
                     }
-                    // Six-plus recipes already live in Almost Ready. Keep the explicit
-                    // More Possibilities destination for legacy deep links, but do not
-                    // duplicate that same population below the normal results list.
                 }
             }
             .navigationDestination(isPresented: $goRecipe) {
-                if let openRecipe { UserRecipeDetailView(recipe: openRecipe) }
+                if let openRecipe { UserRecipeDetailView(recipe: openRecipe, reviewGroceryShortages: true) }
             }
             .navigationDestination(isPresented: $goRefresh) { RefreshKitchenView() }
         }
@@ -103,13 +101,21 @@ struct CookNowResultsView: View {
             recompute()
             QABackgroundRunner.shared.runSoon()
         }
+        .sheet(isPresented: $showInventoryRecipe) {
+            AIRecipeGeneratorView(
+                initialIdea: "Make a meal using what I have in my kitchen first.",
+                initialIngredients: Array(store.inventoryItems.lazy.filter { $0.level > 0 }
+                    .map(\.name).filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+                    .prefix(16))
+            ).environment(session)
+        }
         .qaScreen("Cook Now results")
         .onChange(of: store.inventoryRevision) { _, _ in recompute() }
         .onChange(of: OnlineRecipesLoader.shared.revision) { _, _ in recompute() }
         .onDisappear { classificationTask?.cancel() }
         .onChange(of: store.recipeRevision) { _, _ in recompute() }
         .onChange(of: store.planRevision) { _, _ in recompute() }  // RL-006: plan edits move reservations
-        .sheet(item: $overridePayload) { payload in
+        .stockedSheet(item: $overridePayload) { payload in
             ReservationOverrideSheet(recipe: payload.recipe, touches: payload.touches) {
                 // Cook Anyway: the override is recorded; proceed into the recipe.
                 openRecipe = store.ensureSavedForCooking(payload.recipe)
@@ -182,58 +188,18 @@ struct CookNowResultsView: View {
         return (project(drinks: false), project(drinks: true))
     }
 
-    private var inventoryRecipeButton: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            Button(action: generateInventoryRecipe) {
-                HStack(spacing: 10) {
-                    Image(systemName: "sparkles")
-                        .scaledFont(15, weight: .bold)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(isGeneratingRecipe ? "Creating your recipe…" : "Create a recipe with AI")
-                            .scaledFont(14, weight: .bold)
-                        Text("Built from what's in your inventory")
-                            .scaledFont(11, weight: .medium)
-                            .opacity(0.72)
-                    }
-                    Spacer()
-                    if isGeneratingRecipe {
-                        ProgressView().tint(Color.stockedCharcoal)
-                    } else {
-                        Image(systemName: "arrow.right")
-                            .scaledFont(12, weight: .bold)
-                    }
-                }
-                .foregroundStyle(Color.stockedWhite)
-                .padding(.vertical, 12).padding(.horizontal, 14)
-                .background(Color.stockedGold)
-                .clipShape(RoundedRectangle(cornerRadius: StockedUI.cornerRadiusMd))
-            }
-            .buttonStyle(.plain)
-            .disabled(isGeneratingRecipe || store.inventoryItems.isEmpty)
-            .opacity(store.inventoryItems.isEmpty ? 0.5 : 1)
-            .a11yButton("Create an AI recipe from available inventory")
-
-            if let generationMessage {
-                Text(generationMessage)
-                    .scaledFont(11, weight: .semibold)
-                    .foregroundStyle(session.themeTextColor.opacity(0.7))
-            }
-        }
-        .padding(.horizontal, CookStyle.screenHPad)
+    private var hasCloserRecipes: Bool {
+        !snapshot.readyNow.isEmpty || !snapshot.almostReady.isEmpty || !snapshot.needsReview.isEmpty
     }
 
-    private func generateInventoryRecipe() {
-        guard !isGeneratingRecipe else { return }
-        isGeneratingRecipe = true
-        generationMessage = nil
-        Task {
-            let savedID = await MealsReadyNowGenerator.shared.generateAndStore(in: store)
-            generationMessage = savedID == nil
-                ? "Couldn't create a recipe right now. Check your connection and try again."
-                : "Recipe created and saved."
-            isGeneratingRecipe = false
-            if savedID != nil { recompute() }
+    private var inventoryRecipeButton: some View {
+        Button { showInventoryRecipe = true } label: {
+            Label("Draft a Recipe From Inventory", systemImage: "sparkles")
+                .scaledFont(14, weight: .bold)
         }
+        .stockedSecondary(accent: session.themeTextColor)
+        .disabled(!store.inventoryItems.contains { $0.level > 0 })
+        .padding(.horizontal, CookStyle.screenHPad)
     }
 
     // MARK: Sections
@@ -251,8 +217,8 @@ struct CookNowResultsView: View {
     }
 
     private var almostSection: some View {
-        tierSection(title: "Almost ready",
-                    subtitle: "Missing 3 or more items after substitutions",
+        tierSection(title: "Closest matches",
+                    subtitle: "Check shortages and food reserved for other meals",
                     items: snapshot.almostReady)
     }
 
@@ -260,8 +226,8 @@ struct CookNowResultsView: View {
         Group {
             if !snapshot.morePossibilities.isEmpty {
                 if expanded {
-                    tierSection(title: "More possibilities",
-                                subtitle: "Meals to build toward — closest first",
+                    tierSection(title: hasCloserRecipes ? "More possibilities" : "Closest matches",
+                                subtitle: "Start with what you have, then check what’s missing",
                                 items: snapshot.morePossibilities)
                 } else {
                     Button { withAnimation { showMore = true } } label: {

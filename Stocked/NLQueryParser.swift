@@ -66,8 +66,8 @@ nonisolated struct NLQueryParser {
         let nutWords    = ["nut","almond","peanut","walnut","cashew"]
 
         let exclusionMap: [(triggers: [String], excludes: [String])] = [
-            (["no dairy","dairy free","dairy-free","lactose free"]+dairyWords.map{"no \($0)"}, dairyWords),
-            (["no gluten","gluten free","gluten-free"]+glutenWords.map{"no \($0)"}, glutenWords),
+            (["no dairy","dairy free","dairy-free","lactose free"]+dairyWords.map {"no \($0)"}, dairyWords),
+            (["no gluten","gluten free","gluten-free"]+glutenWords.map {"no \($0)"}, glutenWords),
             (["no meat","vegan","vegetarian","meatless","plant based","plant-based"], meatWords),
             (["no nuts","nut free","nut-free"], nutWords),
         ]

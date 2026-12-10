@@ -240,12 +240,14 @@ enum RetailEnrichmentMaintenance {
             product = await WorkerBarcodeResolver.resolve(barcode)
             if product == nil { product = await OpenFoodFactsClient.shared.lookup(barcode: barcode) }
         }
-        let query = [snapshot.brand, snapshot.name].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
+        let lookupBrand = snapshot.fieldProvenance?["brand"]?.sourceID == InventoryFormPolicy.manualBrandSourceID
+            ? nil : snapshot.brand
+        let query = [lookupBrand, snapshot.name].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
         let reconciled: OpenFoodProduct?
         if let product {
             reconciled = await RetailEnrichmentClient.reconcile(product: product)
         } else if let result = await RetailEnrichmentClient.reconciledFacts(for: query, publisherFacts: snapshot.nutrition) {
-            reconciled = OpenFoodProduct(barcode: snapshot.barcode ?? "", name: snapshot.name, brand: snapshot.brand ?? "",
+            reconciled = OpenFoodProduct(barcode: snapshot.barcode ?? "", name: snapshot.name, brand: lookupBrand ?? "",
                 imageURL: nil, nutriScore: nil, allergens: snapshot.productLabels ?? [], nutrition: result.facts,
                 quantity: nil, categories: nil, labels: snapshot.productLabels ?? [],
                 ingredientsText: snapshot.productIngredients, sourceName: result.source)
@@ -258,7 +260,8 @@ enum RetailEnrichmentMaintenance {
         // to emit several inventory revisions in quick succession, visibly refreshing grids.
         let current = store.inventoryItems[index]
         var updated = current
-        if updated.brand?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false,
+        if updated.fieldProvenance?["brand"]?.sourceID != InventoryFormPolicy.manualBrandSourceID,
+           updated.brand?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false,
            !enriched.brand.isEmpty { updated.brand = enriched.brand }
         if let nutrition = enriched.nutrition, nutrition.calories > 0 {
             updated.nutrition = nutrition

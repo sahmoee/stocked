@@ -68,8 +68,32 @@ nonisolated extension Color {
 // MARK: - Brand Colors
 nonisolated extension Color {
     // Core backgrounds
-    static let stockedBg        = stockedPalette(pastel: UIColor(red: 0.992, green: 0.969, blue: 0.937, alpha: 1), tan: UIColor(red: 0.780, green: 0.671, blue: 0.506, alpha: 1), role: .bg)
-    static let stockedDarkBg    = stockedVariantAware(.bg, legacy: UIColor(red: 0.086, green: 0.078, blue: 0.063, alpha: 1)) // #161410 OLED dark
+    private static func paletteUIColor(_ hex: UInt32, alpha: CGFloat = 1) -> UIColor {
+        UIColor(red: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,
+                blue: CGFloat(hex & 0xFF) / 255, alpha: alpha)
+    }
+    private static let pastelCanvas = paletteUIColor(StockedLightCanvas.pastel)
+    private static let tanCanvas = paletteUIColor(StockedLightCanvas.tan)
+    private static let pastelSurface = paletteUIColor(StockedLightCanvas.pastelSurface)
+    private static let tanSurface = paletteUIColor(StockedLightCanvas.tanSurface)
+    private static let darkCanvas = UIColor(red: 0.086, green: 0.078, blue: 0.063, alpha: 1)
+    static let stockedBg = stockedPalette(pastel: pastelCanvas, tan: tanCanvas, role: .bg)
+    static let stockedDarkBg = stockedVariantAware(.bg, legacy: darkCanvas)
+
+    /// The system detent host may resolve its background outside the child's
+    /// SwiftUI traits. Resolve the same brand canvas using the session's inputs.
+    static func stockedSheetCanvas(light: StockedLightTheme, dark: Bool, variant: StockedDesignVariant) -> Color {
+        if let palette = variant.palette(dark: dark) { return palette.color(.bg) }
+        return Color(uiColor: dark ? darkCanvas : (light == .tan ? tanCanvas : pastelCanvas))
+    }
+
+    /// Resolve the selected surface before handing it to the presentation host,
+    /// which can ask for its colors outside the custom theme traits.
+    static func stockedSheetSurface(light: StockedLightTheme, dark: Bool, variant: StockedDesignVariant) -> Color {
+        if let palette = variant.palette(dark: dark) { return palette.color(.surface) }
+        if dark { return darkElevatedSurface }
+        return Color(uiColor: light == .tan ? tanSurface : pastelSurface)
+    }
 
     // Charcoal — buttons, tab bar, cards on tan
     static let stockedCharcoal  = stockedPalette(pastel: UIColor(red: 0.263, green: 0.224, blue: 0.184, alpha: 1), tan: UIColor(red: 0.176, green: 0.173, blue: 0.165, alpha: 1), role: .button)
@@ -145,7 +169,7 @@ nonisolated extension Color {
     static func appButton(_ dark: Bool)  -> Color { dark ? Color(white: 0.22) : stockedCharcoal }
     // Ivory reading cards on the warm cream canvas; dark mode retains warm depth.
     // Pastel accents are separate fills so small text remains readable.
-    static let lightSurface = stockedPalette(pastel: UIColor(red: 1.000, green: 0.984, blue: 0.965, alpha: 1), tan: UIColor(red: 0.890, green: 0.820, blue: 0.710, alpha: 1), role: .surface)
+    static let lightSurface = stockedPalette(pastel: pastelSurface, tan: tanSurface, role: .surface)
     static let darkElevatedSurface = stockedVariantAware(.surface, legacy: UIColor(red: 0.176, green: 0.161, blue: 0.137, alpha: 1)) // #2D2923
     static func appSurface(_ dark: Bool) -> Color { dark ? darkElevatedSurface : lightSurface }
 
@@ -161,10 +185,10 @@ nonisolated extension Color {
     // contrast, and Reduce Transparency remain one coherent theme contract.
     static func widgetSurface(_ dark: Bool, increasedContrast: Bool, reduceTransparency: Bool) -> Color {
         if dark { return increasedContrast ? stockedVariantAware(.surface, legacy: UIColor(red: 0.205, green: 0.188, blue: 0.158, alpha: 1)) : darkElevatedSurface }
-        if increasedContrast { return stockedPalette(pastel: UIColor(red: 0.965, green: 0.937, blue: 0.894, alpha: 1), tan: UIColor(red: 0.890, green: 0.820, blue: 0.710, alpha: 1), role: .surface) }
+        if increasedContrast { return stockedPalette(pastel: UIColor(red: 0.965, green: 0.937, blue: 0.894, alpha: 1), tan: paletteUIColor(StockedLightCanvas.tan), role: .surface) }
         return reduceTransparency ? lightSurface : stockedPalette(
             pastel: UIColor(red: 1.000, green: 0.980, blue: 0.953, alpha: 0.92),
-            tan: UIColor(red: 0.890, green: 0.820, blue: 0.710, alpha: 0.96), role: .surface)
+            tan: paletteUIColor(StockedLightCanvas.tanSurface, alpha: 0.96), role: .surface)
     }
 
     static func widgetPrimaryText(_ dark: Bool) -> Color { appText(dark) }
@@ -297,13 +321,6 @@ extension Font {
 enum StockedType {
     static let appTextSizePreferenceKey = "stocked.appTextSize"
 
-    /// Resolve the one app-wide type family. Keeping this pure overload makes the preference
-    /// mapping directly testable; the nil form reads the existing AppSession persistence key.
-    static func appFontSelection(for rawValue: String? = nil) -> AppFont {
-        let selected = rawValue ?? UserDefaults.standard.string(forKey: DBKey.appFont.rawValue)
-        return AppFont(rawValue: selected ?? AppFont.serif.rawValue) ?? .serif
-    }
-
     static func appTextScale(for rawValue: String? = nil) -> CGFloat {
         let selected = rawValue ?? UserDefaults.standard.string(forKey: appTextSizePreferenceKey)
         return (AppTextSize(rawValue: selected ?? AppTextSize.standard.rawValue) ?? .standard).multiplier
@@ -315,47 +332,8 @@ enum StockedType {
         design: Font.Design = .default,
         relativeTo style: Font.TextStyle? = nil
     ) -> Font {
-        // The standard editorial theme pairs serif headings with clean sans body copy.
-        // Explicit Rounded/Monospace/System preferences still apply throughout the app.
-        let selection = appFontSelection()
-        // A design variant restyles only the default editorial pairing. Explicit App Font
-        // choices (Rounded, Monospace, System) keep applying everywhere.
-        if selection == .serif,
-           let face = StockedDesignVariant.active.typeface(for: design) {
-            return variantFont(face, size: scaled(size, relativeTo: style), weight: weight)
-        }
-        return .system(size: scaled(size, relativeTo: style), weight: weight,
-                       design: selection == .serif ? design : selection.design)
-    }
-
-    /// `size` is already Dynamic Type/app-text scaled, so custom faces use a fixed size.
-    static func variantFont(_ face: StockedVariantTypeface, size: CGFloat, weight: Font.Weight) -> Font {
-        switch face {
-        case .system(let design): return .system(size: size, weight: weight, design: design)
-        case .custom(let name):
-            if let face = weightedCustomFace(name, weight: weight) {
-                return .custom(face, fixedSize: size)
-            }
-            return .custom(name, fixedSize: size).weight(weight)
-        }
-    }
-
-    /// Use installed named faces rather than depending on synthetic custom-font weights.
-    static func weightedCustomFace(_ name: String, weight: Font.Weight) -> String? {
-        if name == "AvenirNext-Regular" {
-            switch weight {
-            case .ultraLight, .thin, .light: return "AvenirNext-UltraLight"
-            case .medium: return "AvenirNext-Medium"
-            case .semibold: return "AvenirNext-DemiBold"
-            case .bold: return "AvenirNext-Bold"
-            case .heavy, .black: return "AvenirNext-Heavy"
-            default: return "AvenirNext-Regular"
-            }
-        }
-        if name == "Georgia" {
-            return [.semibold, .bold, .heavy, .black].contains(weight) ? "Georgia-Bold" : "Georgia"
-        }
-        return nil
+        // Preserve authored roles and Dynamic Type without selectable or named faces.
+        .system(size: scaled(size, relativeTo: style), weight: weight, design: design)
     }
 
     static func scaled(_ size: CGFloat, relativeTo style: Font.TextStyle? = nil) -> CGFloat {

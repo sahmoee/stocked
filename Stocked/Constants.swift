@@ -70,6 +70,7 @@ enum StockedUI {
     static let animationSlow            = 0.45
     static let offlineCacheLimit        = 100
     static let undoToastDuration        = 4.0
+    static let pantryConsumptionUndoDuration = 7.0
     static let skeletonRows             = 4
     static let scrollBottomPad: CGFloat  = 20   // navigation reserves its own space outside page content
     static let navHeight:        CGFloat  = 68   // global bottom navigation height

@@ -80,8 +80,8 @@ nonisolated enum AppleProfileVault {
         let account = hashed(userID)
         var p: Profile = read(account).flatMap { try? JSONDecoder().decode(Profile.self, from: $0) } ?? Profile()
         if !firstName.isEmpty { p.firstName = firstName }
-        if !fullName.isEmpty  { p.fullName  = fullName }
-        if !email.isEmpty     { p.email     = email }
+        if !fullName.isEmpty { p.fullName  = fullName }
+        if !email.isEmpty { p.email     = email }
         if let data = try? JSONEncoder().encode(p) { write(account, data) }
     }
 

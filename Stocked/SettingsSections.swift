@@ -45,11 +45,6 @@ struct PreferencesSectionView: View {
                         .fixedSize(horizontal: false, vertical: true)
 
                     DisclosureGroup("Text & Typography", isExpanded: $showsTextOptions) {
-                        segmentedRow(dark: dark, icon: "textformat", title: "App Font", selection: Binding(
-                            get: { session.appFont },
-                            set: { session.appFont = $0 }
-                        ), options: AppFont.allCases) { $0.rawValue }
-
                         appTextSizeControl(dark: dark, selection: $appTextSize)
 
                         RecipeTextSizeControl()
@@ -259,10 +254,9 @@ struct HelpSectionView: View {
                 actionRow(dark: dark, icon: "questionmark.circle", title: "Help Center", detail: "Guides for every part of Stocked", action: onHelpCenter)
                 actionRow(dark: dark, icon: "envelope.fill", title: "Contact Support", detail: BuildConfig.supportEmail, action: onContactSupport)
                 actionRow(dark: dark, icon: "sparkles", title: "Replay App Tips",
-                          detail: "Show the first-visit tips again on each tab") {
+                          detail: "Make the optional Quick tips available again") {
                     CoachmarkStore.resetAll()
-                    HapticManager.success()
-                    ToastCenter.shared.success("Tips will show again as you visit each tab")
+                    ToastCenter.shared.success("Quick tips are available on each tab")
                 }
                 actionRow(dark: dark, icon: "lock.shield.fill", title: "Privacy Policy", detail: "How your data is handled", action: onPrivacyPolicy)
                 actionRow(dark: dark, icon: "doc.text.fill", title: "Terms of Service", detail: "The rules for using Stocked", action: onTermsOfService)

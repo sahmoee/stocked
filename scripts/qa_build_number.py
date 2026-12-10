@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Reserve one project-wide build number before Xcode builds. Never edits the project.
 
-Owned by Stocked; byte-identical copies ship in the other QA-enabled Xcode repos.
-Uses a process lock and atomic replacement; failed builds may leave intentional gaps.
-The checked-in project is the initial floor; a local high-water mark protects clean/retry.
+Debug builds use local checkout state. Stocked Release builds use one persistent
+ledger on the designated distribution Mac, shared by its Xcode checkouts.
+A process lock and atomic replacement prevent duplicate reservations.
 """
 import argparse
 import fcntl
@@ -12,6 +12,8 @@ from pathlib import Path
 import plistlib
 import re
 import tempfile
+
+RELEASE_LEDGER = Path.home() / "Library/Application Support/Sowens Studios/Stocked/ReleaseBuilds"
 
 BUILD = re.compile(r"(CURRENT_PROJECT_VERSION\s*=\s*)([0-9]+(?:\.[0-9]+)*)(\s*;)")
 def next_number(text, floor=0):
@@ -38,15 +40,28 @@ def atomic_write(path, text):
             os.unlink(name)
 
 
-def reserve(project, floor=0, reservation_dir=None):
+def reserve(project, floor=0, reservation_dir=None, release_state=None):
     project = Path(project).resolve()
     path = project / 'project.pbxproj'
-    state = project.parent / '.qa-build'
-    state.mkdir(exist_ok=True)
+    state = Path(release_state) if release_state is not None else project.parent / '.qa-build'
+    if release_state is not None:
+        if not (state / 'number').is_file():
+            raise ValueError("No Stocked release ledger. Archive on the designated release Mac.")
+        if state.is_symlink() or state.stat().st_uid != os.getuid() or state.stat().st_mode & 0o077:
+            raise ValueError("The Stocked release ledger must be a private local directory.")
+        if (state / 'number').is_symlink():
+            raise ValueError("The Stocked release counter must be a regular local file.")
+    else:
+        state.mkdir(exist_ok=True)
     with (state / 'lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         counter = state / 'number'
-        stored = int(counter.read_text().strip()) if counter.exists() else 0
+        stored = int(counter.read_text().strip()) if release_state is not None or counter.exists() else 0
+        if release_state is not None and stored < 450:
+            raise ValueError("Release ledger is below the known Stocked build history.")
+        local_counter = project.parent / '.qa-build/number'
+        if release_state is not None and local_counter.is_file():
+            floor = max(floor, int(local_counter.read_text().strip()))
         number = next_number(path.read_text(), max(floor, stored))
         # Commit the reservation first. An interrupted write can skip, never reuse.
         atomic_write(counter, str(number) + '\n')
@@ -76,6 +91,7 @@ def main():
     parser.add_argument('--project')
     parser.add_argument('--floor', type=int, default=0)
     parser.add_argument('--reservation-dir')
+    parser.add_argument('--configuration', default='Debug')
     parser.add_argument('--stamp-product')
     args = parser.parse_args()
     if args.stamp_product:
@@ -83,7 +99,8 @@ def main():
             parser.error('--reservation-dir is required for stamping')
         stamp_product(args.stamp_product, args.reservation_dir)
     elif args.project:
-        print(reserve(args.project, args.floor, args.reservation_dir))
+        state = RELEASE_LEDGER if args.configuration == 'Release' else None
+        print(reserve(args.project, args.floor, args.reservation_dir, release_state=state))
     else:
         parser.error('--project or --stamp-product is required')
 

@@ -69,7 +69,7 @@ extension GuestDataStore {
         // ── Assemble with weight redistribution into Staples ─────────
         var staplesWeight = 55
         var rows: [KitchenHealthComponent] = []
-        if let p = parPct   { rows.append(.init(name: "Par Levels",     icon: "target",                 percent: p, weight: 15)) } else { staplesWeight += 15 }
+        if let p = parPct { rows.append(.init(name: "Par Levels",     icon: "target",                 percent: p, weight: 15)) } else { staplesWeight += 15 }
         if let f = freshPct { rows.append(.init(name: "Freshness",      icon: "leaf.fill",              percent: f, weight: 15)) } else { staplesWeight += 15 }
         if let r = readyPct { rows.append(.init(name: "Meal Readiness", icon: "fork.knife",             percent: r, weight: 15)) } else { staplesWeight += 15 }
         rows.insert(.init(name: "Your Staples",   icon: "checklist",              percent: staplesPct, weight: staplesWeight), at: 0)

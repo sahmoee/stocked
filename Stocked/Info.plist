@@ -255,6 +255,8 @@
 	<string>Stocked saves shared kitchen QR codes to your photo library so you can send them to others.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Stocked lets you choose photos from your library to add to recipes and pantry items.</string>
+	<key>NSRemindersFullAccessUsageDescription</key>
+	<string>Stocked copies your grocery items into a Reminders list called Stocked Groceries, only when you tap Export now. It never reads your other reminders.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Stocked uses speech recognition to understand voice commands during cooking mode. Recognition runs on device when supported.</string>
 	<key>NSSupportsLiveActivities</key>
@@ -281,6 +283,8 @@
 	<string>$(SPOONACULAR_API_KEY)</string>
 	<key>StockedEnv</key>
 	<string>$(STOCKED_ENV)</string>
+	<key>StockedHouseholdMobileV2</key>
+	<string>$(STOCKED_HOUSEHOLD_MOBILE_V2)</string>
 	<key>StockedWorkerKey</key>
 	<string>$(STOCKED_WORKER_KEY)</string>
 	<key>SuggesticAPIToken</key>

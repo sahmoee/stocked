@@ -52,20 +52,23 @@ struct CookHubView: View {
                         .padding(.horizontal, CookStyle.screenHPad)
                 }
 
-                VStack(spacing: 14) {
-                    CookHubIllustratedButton(
+                let choices = layoutMetrics.cookPathwayColumns > 1
+                    ? AnyLayout(HStackLayout(alignment: .top, spacing: 16))
+                    : AnyLayout(VStackLayout(spacing: 14))
+                choices {
+                    CookPhotoButton(
                         title: "Cook Now",
-                        primaryDetail: "Solve tonight with what you already have.",
+                        detail: "Solve tonight with what you already have.",
                         secondaryDetail: "See what’s makeable, almost-ready, and worth using up.",
-                        assetName: "cook_now_hero"
+                        assetName: "cook_photo_now", prominent: true
                     ) { goCookNow = true }
                     .coachmarkAnchor("cook.now")
 
-                    CookHubIllustratedButton(
+                    CookPhotoButton(
                         title: "Cook Later",
-                        primaryDetail: "Plan it. Shop for it. Prep it. Cook it.",
+                        detail: "Plan it. Shop for it. Prep it. Cook it.",
                         secondaryDetail: "Build the week, create the list, and stay ahead.",
-                        assetName: "cook_later_hero"
+                        assetName: "cook_photo_later", prominent: true
                     ) { goCookLater = true }
                     .coachmarkAnchor("cook.later")
                 }
@@ -73,7 +76,7 @@ struct CookHubView: View {
                 .frame(maxWidth: .infinity)
             }
             .stockedSnapTargetLayout()
-            .frame(maxWidth: 620)
+            .frame(maxWidth: layoutMetrics.readableContentWidth)
             .frame(maxWidth: .infinity)
         }
         .navigationDestination(isPresented: $goCookNow) { CookNowHomeView() }
@@ -115,7 +118,6 @@ struct CookHubView: View {
         }
         .coachmarks(page: .cook, steps: CookCoachmarks.steps)
     }
-
 }
 
 // MARK: - Cook Now Home
@@ -156,13 +158,16 @@ struct CookNowHomeView: View {
     /// scored, so a "no matches" result on a stocked kitchen would be a false negative.
     @State private var catalogWarm = false
 
+    private enum ContextDestination: String, Identifiable {
+        case expiry, ready, almost, more
+        var id: String { rawValue }
+    }
+    @State private var contextDestination: ContextDestination?
+
     // Navigation
     @State private var goBuildFood  = false
     @State private var goMood       = false
     @State private var goRefresh    = false
-    @State private var goReadyList  = false
-    @State private var goAlmostList = false
-    @State private var goMoreList   = false
     @State private var goSurpriseDetail = false
     @State private var chipIngredient: String? = nil
     @State private var goChip = false
@@ -173,7 +178,6 @@ struct CookNowHomeView: View {
     @State private var goFinishServe  = false
     // Two Cook Now pathways that drop straight into the illustrated sub-option screen rather
     // than introducing a second planning surface.
-    @State private var goExpiringSoon = false
     @State private var goLeftovers    = false
 
     // RL-001 — paused/interrupted cooking session resume + RL-002 discard.
@@ -207,7 +211,9 @@ struct CookNowHomeView: View {
                 case .readyAndAlmost:      readinessDashboard(lead: .ready)
                 case .almostOnly:          readinessDashboard(lead: .almost)
                 case .morePossibilitiesOnly: buildTowardState
-                case .noMatches:           noMatchesState
+                case .noMatches:
+                    if snapshot.needsReview.isEmpty { noMatchesState }
+                    else { substitutionsToReviewState }
                 }
                 }
 
@@ -219,24 +225,28 @@ struct CookNowHomeView: View {
                 pathwaySection
 
                 workspaceHubSection
-
             }
-            .navigationDestination(isPresented: $goStartWith)   { StartWithSomethingView().environment(cookSession) }
+            .navigationDestination(isPresented: $goStartWith) { StartWithSomethingView().environment(cookSession) }
             .navigationDestination(isPresented: $goMakeableNow) { MakeableNowView().environment(cookSession) }
-            .navigationDestination(isPresented: $goUseItUp)     { UseSomethingUpView().environment(cookSession) }
+            .navigationDestination(isPresented: $goUseItUp) { UseSomethingUpView().environment(cookSession) }
             .navigationDestination(isPresented: $goFinishServe) { FinishAndServeView() }
-            .navigationDestination(isPresented: $goBuildFood)  { BuildAroundFoodView(servings: cookSession.servings).environment(cookSession) }
-            .navigationDestination(isPresented: $goExpiringSoon) {
-                FoodsSubOptionView(category: "Expiring Soon", icon: "📅", servings: cookSession.servings)
-            }
+            .navigationDestination(isPresented: $goBuildFood) { BuildAroundFoodView(servings: cookSession.servings).environment(cookSession) }
             .navigationDestination(isPresented: $goLeftovers) {
                 FoodsSubOptionView(category: "Leftovers", icon: "🥡", servings: cookSession.servings)
             }
-            .navigationDestination(isPresented: $goMood)       { MatchMyMoodFlowView().environment(cookSession) }
-            .navigationDestination(isPresented: $goRefresh)    { RefreshKitchenView().environment(cookSession) }
-            .navigationDestination(isPresented: $goReadyList)  { CookNowResultsView(focus: .readyFirst).environment(cookSession) }
-            .navigationDestination(isPresented: $goAlmostList) { CookNowResultsView(focus: .almostFirst).environment(cookSession) }
-            .navigationDestination(isPresented: $goMoreList)   { CookNowResultsView(focus: .morePossibilities).environment(cookSession) }
+            .navigationDestination(isPresented: $goMood) { MatchMyMoodFlowView().environment(cookSession) }
+            .navigationDestination(isPresented: $goRefresh) { RefreshKitchenView().environment(cookSession) }
+            .stockedSheet(item: $contextDestination) { destination in
+                StockedContextSheet {
+                    switch destination {
+                    case .expiry: FoodsSubOptionView(category: "Expiring Soon", icon: "📅", servings: cookSession.servings)
+                        .environment(cookSession)
+                    case .ready: CookNowResultsView(focus: .readyFirst).environment(cookSession)
+                    case .almost: CookNowResultsView(focus: .almostFirst).environment(cookSession)
+                    case .more: CookNowResultsView(focus: .morePossibilities).environment(cookSession)
+                    }
+                }
+            }
             .navigationDestination(isPresented: $goSurpriseDetail) {
                 SmartRecommendationView(mode: .surprise).environment(cookSession)
             }
@@ -274,13 +284,13 @@ struct CookNowHomeView: View {
         .onChange(of: store.planRevision) { _, _ in recompute() }
         .onChange(of: OnlineRecipesLoader.shared.revision) { _, _ in recompute() }
         .onDisappear { classificationTask?.cancel() }
-        .onChange(of: store.recipeRevision)    { _, _ in recompute() }
+        .onChange(of: store.recipeRevision) { _, _ in recompute() }
         .onReceive(NotificationCenter.default.publisher(for: .stockedPopToRoot)) { _ in
             goStartWith = false; goMakeableNow = false; goUseItUp = false; goFinishServe = false
             goBuildFood = false; goMood = false; goRefresh = false
-            goReadyList = false; goAlmostList = false; goMoreList = false
+            contextDestination = nil
             goSurpriseDetail = false; goChip = false; goResumeCook = false
-            goExpiringSoon = false; goLeftovers = false
+            goLeftovers = false
         }
     }
 
@@ -354,7 +364,7 @@ struct CookNowHomeView: View {
                 .contentTransition(.numericText())
             HStack(spacing: 2) {
                 stepButton("minus") { adjustServings(-1) }
-                stepButton("plus")  { adjustServings(+1) }
+                stepButton("plus") { adjustServings(+1) }
             }
         }
         .foregroundStyle(session.themeTextColor)
@@ -411,18 +421,18 @@ struct CookNowHomeView: View {
                                      title: "meals within reach",
                                      sub: snapshot.metrics.readyBreakdown,
                                      cta: "See meals",
-                                     enabled: snapshot.metrics.readyNowTotal > 0) { goReadyList = true }
+                                     enabled: snapshot.metrics.readyNowTotal > 0) { contextDestination = .ready }
                         metricColumn(count: snapshot.metrics.almostReady,
-                                     title: "need a bigger shop",
-                                     sub: snapshot.metrics.almostReady > 0 ? "Missing 3 or more items" : "",
+                                     title: "closest matches",
+                                     sub: snapshot.metrics.almostReady > 0 ? "Check what’s still needed" : "",
                                      cta: "See meals",
-                                     enabled: snapshot.metrics.almostReady > 0) { goAlmostList = true }
+                                     enabled: snapshot.metrics.almostReady > 0) { contextDestination = .almost }
                     } else {
                         metricColumn(count: snapshot.metrics.almostReady,
-                                     title: "need a bigger shop",
-                                     sub: "Missing 3 or more items",
+                                     title: "closest matches",
+                                     sub: "Check what’s still needed",
                                      cta: "See meals",
-                                     enabled: true) { goAlmostList = true }
+                                     enabled: true) { contextDestination = .almost }
                         metricColumn(count: snapshot.metrics.readyNowTotal,
                                      title: "meals within reach",
                                      sub: "",
@@ -502,7 +512,7 @@ struct CookNowHomeView: View {
                 .padding(.horizontal, 24)
             VStack(spacing: 8) {
                 primaryStateButton("Add Items") { quickMenu.onAddItems() }
-                secondaryStateButton("Scan Items") { quickMenu.onScanReceipt() }
+                secondaryStateButton("Scan Receipt") { quickMenu.onScanReceipt() }
                 secondaryStateButton("Browse Recipes") {
                     NotificationCenter.default.post(name: .stockedSwitchTab, object: StockedTab.recipes)
                 }
@@ -510,6 +520,20 @@ struct CookNowHomeView: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 18)
+        .padding(.horizontal, CookStyle.screenHPad)
+    }
+
+    private var substitutionsToReviewState: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("A few swaps to check")
+                .scaledFont(19, weight: .bold, design: .serif)
+                .foregroundStyle(session.themeTextColor)
+            Text("These recipes need a substitution confirmed before they’re ready.")
+                .scaledFont(13.5)
+                .foregroundStyle(session.themeSecondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+            primaryStateButton("Review Substitutions") { contextDestination = .ready }
+        }
         .padding(.horizontal, CookStyle.screenHPad)
     }
 
@@ -524,7 +548,7 @@ struct CookNowHomeView: View {
                     .foregroundStyle(session.themeSecondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            primaryStateButton("See Closest Matches") { goMoreList = true }
+            primaryStateButton("See Closest Matches") { contextDestination = .more }
             secondaryStateButton("Refresh Kitchen") { goRefresh = true }
         }
         .padding(.horizontal, CookStyle.screenHPad)
@@ -692,9 +716,9 @@ struct CookNowHomeView: View {
                     .accessibilityHidden(true)
             }
             .padding(14)
-            .stockedPastelCard(radius: StockedUI.cornerRadiusLg)
+            .stockedPastelCard(radius: StockedUI.cornerRadiusLg, elevation: .surface)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(StockedTactileButtonStyle())
         .padding(.horizontal, CookStyle.screenHPad)
         .a11yButton("Refresh Kitchen. Confirm a few items to improve tonight's matches.")
     }
@@ -706,20 +730,30 @@ struct CookNowHomeView: View {
             Text("How do you want to cook?")
                 .scaledFont(15, weight: .bold, design: .serif)
                 .foregroundStyle(session.themeTextColor)
-
-            // Broadest entry: begin with any item and decide what to do with it.
-            pathwayRow(emoji: "🧑\u{200d}🍳", asset: "cook_row_ingredient", title: "Start With Something",
-                       subtitle: "Pick an ingredient and choose what to do — from one item to a full meal.") { goStartWith = true }
-            pathwayRow(emoji: "⏳", asset: "cook_row_expiring", title: "Expiring Soon",
-                       subtitle: "Cook around what needs to go first.") { goExpiringSoon = true }
-            pathwayRow(emoji: "🙂", asset: "cook_row_mood", title: "Match My Mood",
-                       subtitle: "Find recipes that fit how you feel.") { goMood = true }
-            pathwayRow(emoji: "🎁", asset: "cook_row_surprise", title: "Surprise Me",
-                       subtitle: "Let us pick the perfect recipe.") { rollSurprise() }
-            pathwayRow(emoji: "🥡", asset: "cook_row_leftovers", title: "Leftovers",
-                       subtitle: "Start with what's already cooked.") { goLeftovers = true }
+                .accessibilityAddTraits(.isHeader)
+            if layoutMetrics.cookPathwayColumns > 1 {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 14, alignment: .top),
+                                         count: layoutMetrics.cookPathwayColumns), spacing: 14) {
+                    pathwayChoices
+                }
+            } else {
+                pathwayChoices
+            }
         }
         .padding(.horizontal, CookStyle.screenHPad)
+    }
+
+    @ViewBuilder private var pathwayChoices: some View {
+        pathwayRow(asset: "cook_photo_ingredient", title: "Start With Something",
+                   subtitle: "Pick an ingredient for a snack, side, or full meal.") { goStartWith = true }
+        pathwayRow(asset: "cook_photo_expiring", title: "Expiring Soon",
+                   subtitle: "Cook around what needs to go first.") { contextDestination = .expiry }
+        pathwayRow(asset: "cook_photo_mood", title: "Match My Mood",
+                   subtitle: "Find recipes that fit how you feel.") { goMood = true }
+        pathwayRow(asset: "cook_photo_surprise", title: "Surprise Me",
+                   subtitle: "Get a recipe pick from Stocked.") { rollSurprise() }
+        pathwayRow(asset: "cook_photo_leftovers", title: "Leftovers",
+                   subtitle: "Start with what's already cooked.") { goLeftovers = true }
     }
 
     /// Secondary workspace entry points — browse makeable, use-it-up, finish & serve.
@@ -730,33 +764,18 @@ struct CookNowHomeView: View {
             Text("Cooked ahead?")
                 .scaledFont(15, weight: .bold, design: .serif)
                 .foregroundStyle(session.themeTextColor)
-            pathwayRow(emoji: "🍽️", asset: "cook_row_finish_serve", title: "Finish & Serve",
+            pathwayRow(asset: "cook_photo_finish", title: "Finish & Serve",
                        subtitle: "Reheat and finish anything you cooked ahead.") { goFinishServe = true }
         }
         .padding(.horizontal, CookStyle.screenHPad)
     }
 
-    /// `asset` names a transparent illustration in the catalog. When one is present the row uses
-    /// the illustrated treatment; when it is absent (or the asset has not shipped yet) the row
-    /// falls back to the original emoji layout, so nothing regresses.
-    private func pathwayRow(emoji: String, asset: String? = nil, title: String, subtitle: String,
+    private func pathwayRow(asset: String, title: String, subtitle: String,
                             action: @escaping () -> Void) -> some View {
-        Group {
-            if cookAssetImage(asset) != nil {
-                CookIllustratedRow(title: title, subtitle: subtitle, assetName: asset,
-                                   fallbackEmoji: emoji, tone: .soft, artSize: 68) {
-                    action()
-                    HapticManager.light()
-                }
-            } else {
-                CookIllustratedRow(title: title, subtitle: subtitle,
-                                   fallbackEmoji: emoji, tone: .soft, artSize: 68) {
-                    action()
-                    HapticManager.light()
-                }
-            }
+        CookPhotoButton(title: title, detail: subtitle, assetName: asset) {
+            action()
+            HapticManager.light()
         }
-        .a11yButton("\(title). \(subtitle)")
     }
 
     private func rollSurprise() {

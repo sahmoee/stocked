@@ -9,11 +9,13 @@ enum MealPlannerSheet: Identifiable {
     case picker(day: Int, type: String)
     case missingIngredients
     case quickAdd(day: Int)
+    case groceryPreview
     var id: String {
         switch self {
         case .picker(let d, let t): return "picker-\(d)-\(t)"
         case .missingIngredients:   return "missing"
         case .quickAdd(let d):      return "quick-\(d)"
+        case .groceryPreview:       return "grocery-preview"
         }
     }
 }
@@ -192,11 +194,11 @@ struct MealPlannerView: View {
                 }
             }
         }
-        .sheet(isPresented: $showPlanTools, onDismiss: { plannedMeals = session.guestStore.plannedMeals }) {
+        .stockedSheet(isPresented: $showPlanTools, onDismiss: { plannedMeals = session.guestStore.plannedMeals }) {
             MealPlanToolsView(meals: Binding(get: { session.guestStore.plannedMeals },
                                             set: { session.guestStore.plannedMeals = $0 }))
         }
-        .sheet(isPresented: $showPlanAhead, onDismiss: { plannedMeals = session.guestStore.plannedMeals }) {
+        .stockedSheet(isPresented: $showPlanAhead, onDismiss: { plannedMeals = session.guestStore.plannedMeals }) {
             PlanAheadView().environment(session)
         }
         .navigationDestination(isPresented: $navigateToCook) {
@@ -209,7 +211,7 @@ struct MealPlannerView: View {
                 CookAheadStatusView(mealID: meal.id)
             }
         }
-        .sheet(item: $cookTransitionMeal) { meal in
+        .stockedSheet(item: $cookTransitionMeal) { meal in
             PlannedMealCookTransitionView(
                 meal: meal,
                 onStartCooking: { m in cookingMeal = m; navigateToCook = true },
@@ -248,7 +250,7 @@ struct MealPlannerView: View {
                 .transition(.stockedMove(edge: .bottom).combined(with: .opacity))
             }
         }
-        .sheet(item: $activeSheet) { sheet in
+        .stockedSheet(item: $activeSheet) { sheet in
             switch sheet {
             case let .picker(day, type):
                 RecipePickerSheet(mealType: type) { title, ings in
@@ -272,6 +274,8 @@ struct MealPlannerView: View {
                 .environment(session)
             case let .quickAdd(day):
                 calendarQuickAddSheet(day: day)
+            case .groceryPreview:
+                GroceryPlanPreviewSheet().environment(session)
             }
         }
         .alert("Plan Saved", isPresented: $saved) {

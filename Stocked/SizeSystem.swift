@@ -61,6 +61,20 @@ struct StockedLayoutMetrics: Equatable {
     /// Keep controls close enough to the edge to use the available canvas. The
     /// former five-percent rule made Pro Max phones and iPads feel needlessly narrow.
     var horizontalPadding: CGFloat { contentWidth >= 600 ? 24 : contentWidth < 350 ? 12 : 16 }
+    /// Cook pathways size to their actual window, including iPad Split View.
+    /// Prefer rows once labels need the full measure.
+    var cookPathwayColumns: Int {
+        guard !isAccessibilityText, textScale < 1.45 else { return 1 }
+        let width = min(contentWidth, readableContentWidth)
+        if width >= 1_000, textScale <= 1.15 { return 3 }
+        return width >= 660 ? 2 : 1
+    }
+
+    var cookPathwayRowArtworkSize: CGFloat {
+        if isAccessibilityText || textScale >= 1.45 { return 64 }
+        return min(112, max(66, contentWidth * 0.23))
+    }
+
     var sectionSpacing: CGFloat { min(max(contentWidth * 0.03, 10), 24) }
     var readableContentWidth: CGFloat { min(contentWidth, 1_180) }
     var formContentWidth: CGFloat { min(contentWidth, 760) }

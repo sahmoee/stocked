@@ -2,6 +2,47 @@ import XCTest
 @testable import Stocked
 
 final class RecipeFinderIntegrationTests: XCTestCase {
+    func testFinderPagingWaitsForReadyAndStopsAtLastVisibleResult() {
+        var state = FinderRequestState()
+        XCTAssertFalse(state.canLoadMore(visibleCount: 0))
+        let initial = state.begin()
+        XCTAssertTrue(state.preview(initial, count: 70))
+        XCTAssertFalse(state.canLoadMore(visibleCount: 30))
+        XCTAssertTrue(state.complete(initial, count: 70))
+        XCTAssertTrue(state.canLoadMore(visibleCount: 30))
+        XCTAssertFalse(state.canLoadMore(visibleCount: 70))
+        XCTAssertFalse(state.canLoadMore(visibleCount: 0))
+
+        let paging = state.begin()
+        XCTAssertFalse(state.canLoadMore(visibleCount: 30))
+        XCTAssertFalse(state.complete(initial, count: 90))
+        XCTAssertTrue(state.complete(paging, count: 70))
+        XCTAssertTrue(state.canLoadMore(visibleCount: 60))
+        XCTAssertFalse(state.canLoadMore(visibleCount: 70))
+    }
+
+    func testFinderReusePreservesPagingButNotChangedEligibility() {
+        let context = FinderResultContext(
+            filters: FinderFilters(), exclusions: [], online: true,
+            recipeRevision: 1, inventoryRevision: 1, historyRevision: 1,
+            databaseVersion: 1, catalogueRevision: 1)
+        let initial = FinderRequestIdentity(context: context, limit: 30)
+        var next = initial
+        next.limit = 60
+        XCTAssertNotEqual(initial, next)
+        XCTAssertTrue(next.canReuseVisibleResults(from: initial))
+        XCTAssertFalse(next.canReuseVisibleResults(from: initial, force: true))
+        XCTAssertFalse(next.canReuseVisibleResults(from: nil))
+        next.context.exclusions.insert("peanut")
+        XCTAssertFalse(next.canReuseVisibleResults(from: initial))
+        next.context = context
+        next.context.inventoryRevision += 1
+        XCTAssertFalse(next.canReuseVisibleResults(from: initial))
+        next.context = context
+        next.context.filters.query = "new search"
+        XCTAssertFalse(next.canReuseVisibleResults(from: initial))
+    }
+
     func testLegacyHarvestRequiresExplicitCollectionReview() throws {
         var harvested = UserRecipe(title: "Auto-harvested")
         harvested.sourceURL = "https://example.org/recipe"
@@ -61,6 +102,41 @@ final class RecipeFinderIntegrationTests: XCTestCase {
         let unknown = RecipeIngredient(name: "rice", amount: "to taste")
         let result = FinderData.coverage([optional, unknown], inventory: [rice])
         XCTAssertEqual(result.required, 1); XCTAssertEqual(result.have, 1); XCTAssertEqual(result.uncertain, 1)
+    }
+    func testMeasuredShortfallDoesNotReuseAllocatedStockOrUnknownQuantities() {
+        let weight = FinderQuantityPool.Stock(family: "weight", amount: 500)
+        let volume = FinderQuantityPool.Stock(family: "volume", amount: 200)
+        let first = FinderQuantityPool.Need(family: "weight", amount: 300, matchingStock: [0, 0])
+        let later = FinderQuantityPool.Need(family: "weight", amount: 350, matchingStock: [0])
+        XCTAssertEqual(FinderQuantityPool.lineCoverage(stock: [weight], needs: [first, later]),
+                       [.covered, .shortfall(family: "weight", amount: 150)])
+        let mixed = FinderQuantityPool.Need(family: "weight", amount: 350, matchingStock: [0, 1])
+        let unknown = FinderQuantityPool.Need(family: nil, amount: nil, matchingStock: [1])
+        let absent = FinderQuantityPool.Need(family: "count", amount: 1, matchingStock: [])
+        XCTAssertEqual(FinderQuantityPool.lineCoverage(stock: [weight, volume], needs: [first, mixed, unknown, absent]),
+                       [.covered, .verifyQuantity, .verifyQuantity, .shortfall(family: "count", amount: 1)])
+    }
+
+    func testFinderCardDistinguishesConfirmedFromUncertainCoverage() {
+        var recipe = UserRecipe(title: "Test soup")
+        recipe.ingredients = [
+            RecipeIngredient(name: "rice", amount: "500 g", quantity: 500, unit: "g"),
+            RecipeIngredient(name: "salt", amount: "to taste"),
+            RecipeIngredient(name: "carrot", amount: "1", quantity: 1, unit: nil)
+        ]
+        var rice = LocalInventoryItem(name: "Rice")
+        rice.level = 1; rice.quantity = 1; rice.sizeAmount = 1; rice.sizeUnit = "kg"
+        var salt = LocalInventoryItem(name: "Salt")
+        salt.level = 1; salt.quantity = 1
+        var filters = FinderFilters()
+        filters[.kitchen] = [.mostlyHave]
+        let row = FinderData.record(recipe, entry: nil, history: [], inventory: [rice, salt], filters: filters)
+        XCTAssertEqual(row.required, 3)
+        XCTAssertEqual(row.have, 2, "Discovery still includes a name-only match")
+        XCTAssertEqual(row.confirmedHave, 1, "Cards only count quantities backed by inventory")
+        XCTAssertEqual(row.uncertain, 1)
+        XCTAssertEqual(row.missing, 1)
+        XCTAssertFalse(row.ready)
     }
     func testSourceMetadataAndUnknownTimeAreNotFabricated() {
         var recipe = UserRecipe(title: "Soup")

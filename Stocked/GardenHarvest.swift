@@ -262,7 +262,7 @@ struct GardenHarvestView: View {
         .navigationTitle("Garden")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .topBarTrailing) { Button { showAdd = true } label: { Image(systemName: "plus").accessibilityLabel("Add harvest") } } }
-        .sheet(isPresented: $showAdd) { AddHarvestSheet() }
+        .stockedSheet(isPresented: $showAdd) { AddHarvestSheet() }
     }
 
     private func fmt(_ d: Double) -> String {

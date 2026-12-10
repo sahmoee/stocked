@@ -23,7 +23,7 @@ The Stocked Cloudflare service may also store a household snapshot, member/devic
 
 ## AI, receipt, and recipe processing
 
-Stocked offers on-device Apple Intelligence paths where supported. When a cloud AI feature is used, the information necessary for that request is sent to the Stocked Worker and then to its configured AI provider, currently Anthropic. Depending on the feature, this can include receipt images or OCR text, item names and prices, barcodes, inventory, recipes, dietary preferences, cooking requests, corrections, or issue-report context.
+Stocked offers on-device Apple Intelligence paths where supported. In the iOS and iPadOS app, Kitchen Cloud AI and Cloud Receipt Text are separate, off-by-default settings. When Kitchen Cloud AI is enabled and used, the request can include the inventory, recipes, requests, preferences, or corrections needed for that feature. When receipt text sharing is enabled, the scanner can send selected OCR lines with item prices after filtering common identity and payment lines. It does not send receipt photos or full OCR text. Cloud AI requests go through the Stocked Worker and its configured AI provider, currently Anthropic. The app can still do standard barcode lookups and on-device receipt processing with both settings off. Issue reports are submitted separately.
 
 The Worker may temporarily cache selected normalized results, such as barcode or recipe-processing responses, to improve reliability and cost. Cloudflare observability and the AI provider may process request metadata and content under their policies. Do not scan payment-card details or unrelated sensitive documents.
 

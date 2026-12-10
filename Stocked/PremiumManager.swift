@@ -168,6 +168,7 @@ struct HouseholdPaywallView: View {
 
     @State private var purchasing = false
     @State private var errorText: String?
+    @State private var redeemingCode = false
 
     private let premium = PremiumManager.shared
 
@@ -240,6 +241,14 @@ struct HouseholdPaywallView: View {
                             if premium.isHouseholdSyncUnlocked { dismiss(); onUnlocked() } }
                     }
                     .scaledFont(13).foregroundStyle(Color.stockedAccentInk)
+
+                    // App Store offer codes; Transaction.updates in PremiumManager records the unlock.
+                    Button("Redeem a Code") { redeemingCode = true }
+                        .scaledFont(13).foregroundStyle(Color.stockedAccentInk)
+                        .offerCodeRedemption(isPresented: $redeemingCode) { _ in
+                            Task { await premium.refreshEntitlements()
+                                if premium.isHouseholdSyncUnlocked { dismiss(); onUnlocked() } }
+                        }
 
                     // Real localized price from StoreKit once the product loads.
                     Text(premium.displayPrice.isEmpty

@@ -171,7 +171,7 @@ struct MultiRecipeTimelineView: View {
         .navigationTitle("Cook Together")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .topBarTrailing) { Button { showAdd = true } label: { Image(systemName: "plus").accessibilityLabel("Add dish") } } }
-        .sheet(isPresented: $showAdd) { AddTimelineDishSheet { recipes.append($0) } }
+        .stockedSheet(isPresented: $showAdd) { AddTimelineDishSheet { recipes.append($0) } }
     }
 
     private var startLabel: String {

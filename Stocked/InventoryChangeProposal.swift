@@ -571,6 +571,7 @@ nonisolated struct InventoryBatchApplyResult: Equatable, Sendable {
     var appliedCount: Int
     var skippedCount: Int
     var changedItemIDs: Set<UUID>
+    var undoEntryID: UUID? = nil
 }
 
 nonisolated struct InventoryUndoPriorEntry: Equatable, Sendable {
@@ -673,7 +674,8 @@ extension GuestDataStore {
                     if let storeName = refresh.storeName, !storeName.isEmpty {
                         inventoryItems[index].storePurchasedAt = storeName
                     }
-                    if let brand = refresh.brand, !brand.isEmpty {
+                    let keepsManualBrand = inventoryItems[index].fieldProvenance?["brand"]?.sourceID == InventoryFormPolicy.manualBrandSourceID
+                    if !keepsManualBrand, let brand = refresh.brand, !brand.isEmpty {
                         inventoryItems[index].brand = brand
                     }
                     if inventoryItems[index].sizeAmount == nil,
@@ -687,7 +689,7 @@ extension GuestDataStore {
                     }
                     if !change.fieldProvenance.isEmpty {
                         var provenance = inventoryItems[index].fieldProvenance ?? [:]
-                        for (field, value) in change.fieldProvenance {
+                        for (field, value) in change.fieldProvenance where field != .brand || !keepsManualBrand {
                             if let current = provenance[field.rawValue],
                                current.badge.confidence > value.badge.confidence,
                                current.observedAt >= value.observedAt { continue }
@@ -728,8 +730,9 @@ extension GuestDataStore {
             beforeByID[$0] != afterByID[$0]
         }
 
+        var undoEntryID: UUID?
         if applied > 0 {
-            if registerUndo {
+            if registerUndo && !changedIDs.isEmpty {
                 let addedIDs = Set(afterByID.keys).subtracting(beforeByID.keys)
                 let priorEntries = before.enumerated().compactMap { index, item in
                     changedIDs.contains(item.id)
@@ -741,7 +744,7 @@ extension GuestDataStore {
                 let undoDelta = InventoryBatchUndoDelta(addedIDs: addedIDs,
                                                         priorEntries: priorEntries,
                                                         postItems: postItems)
-                AppUndoJournal.shared.record("Undo \(batch.title)") { [weak self] in
+                undoEntryID = AppUndoJournal.shared.record("Undo \(batch.title)") { [weak self] in
                     guard let self else { return }
                     self.inventoryItems = undoDelta.restoring(self.inventoryItems)
                 }
@@ -758,7 +761,8 @@ extension GuestDataStore {
             batchID: batch.id,
             appliedCount: applied,
             skippedCount: max(0, prepared.changes.count - prepared.confirmedCount),
-            changedItemIDs: Set(changedIDs)
+            changedItemIDs: Set(changedIDs),
+            undoEntryID: undoEntryID
         )
     }
 }
@@ -787,11 +791,7 @@ final class InventoryIntentParser {
     var isParsing = false
     var lastError: String?
 
-    /// Whether the Worker endpoint is configured (shared with the recipe features).
-    nonisolated static var isAvailable: Bool { StockedWorkerClient.isConfigured }
-
-    /// Sends the utterance + current inventory (name+id) to the Worker, returns proposed changes.
-    /// Falls back to nil (caller shows an error) if offline or the Worker isn't configured.
+    /// Tries Apple Intelligence before sending the utterance to the Worker.
     @MainActor
     func parse(_ utterance: String, store: GuestDataStore) async -> [ProposedChange]? {
         lastError = nil
@@ -801,6 +801,29 @@ final class InventoryIntentParser {
         let localChanges = Self.localFallback(trimmed, store: store)
         if localChanges.contains(where: { if case .clearAll = $0.action { return true } else { return false } }) {
             return localChanges
+        }
+        // Ordinary recognized requests stay local rather than spending a cloud call.
+        // Multi-clause requests may need cloud parsing to avoid only applying part.
+        let possibleMultiple = trimmed.range(of: #"[,;\n]|\b(?:and|then|also)\b"#,
+                                             options: [.regularExpression, .caseInsensitive]) != nil
+        if !possibleMultiple && !localChanges.isEmpty { return localChanges }
+        isParsing = true
+        defer { isParsing = false }
+        if AppleOnDeviceIntent.isAvailable {
+            let snapshot = store.inventoryItems.map {
+                OnDeviceInventorySnapshotItem(id: $0.id.uuidString, name: $0.name,
+                                              quantity: Double($0.quantity), unit: $0.containerType, zone: $0.zone)
+            }
+            if let edits = try? await AppleOnDeviceIntent.parse(utterance: trimmed, inventory: snapshot),
+               let proposed = Self.onDeviceProposals(edits, items: store.inventoryItems) {
+                return Self.withUncoveredLocalChanges(proposed, local: localChanges)
+            }
+        }
+        if Task.isCancelled { return nil }
+        guard StockedAIPrivacy.allows(.kitchen) else {
+            if !localChanges.isEmpty { return localChanges }
+            lastError = "Couldn't match this request on this device. Try one item at a time."
+            return nil
         }
         guard StockedWorkerClient.isConfigured, ConnectivityMonitor.isOnlineFlag else {
             if !localChanges.isEmpty { return localChanges }
@@ -821,34 +844,82 @@ final class InventoryIntentParser {
             "corrections": AICorrectionStore.shared.promptCorrections()
         ]
 
-        isParsing = true
-        defer { isParsing = false }
         do {
             let data = try await StockedWorkerClient.requestData(route: .inventoryIntent,
                                                                  payload: payload,
                                                                  timeout: 30)
             let changes = Self.decodeChanges(from: data, store: store)
-            if changes.isEmpty && !localChanges.isEmpty { return localChanges }
-            if !localChanges.isEmpty {
-                let coveredIDs = Set(changes.compactMap { $0.itemID })
-                let coveredAddNames = Set(changes.compactMap { change -> String? in
-                    if case .add(let name, _, _, _, _) = change.action { return Self.normalize(name) }
-                    return nil
-                })
-                let extra = localChanges.filter { change in
-                    if let id = change.itemID { return !coveredIDs.contains(id) }
-                    if case .add(let name, _, _, _, _) = change.action {
-                        return !coveredAddNames.contains(Self.normalize(name))
-                    }
-                    return false
-                }
-                return changes + extra
-            }
-            return changes
+            return Self.withUncoveredLocalChanges(changes, local: localChanges)
         } catch {
             if !localChanges.isEmpty { return localChanges }
             lastError = error.localizedDescription
             return nil
+        }
+    }
+
+    /// Only validated exact item IDs and bounded quantities enter the same review as
+    /// cloud suggestions. Ambiguous or partially invalid output uses the normal fallback.
+    static func onDeviceProposals(_ edits: [OnDeviceInventoryEdit], items: [LocalInventoryItem]) -> [ProposedChange]? {
+        guard !edits.isEmpty, edits.count <= 20 else { return nil }
+        var valid: [ProposedChange] = []
+        var seenIDs = Set<UUID>()
+        var seenAddNames = Set<String>()
+        for edit in edits {
+            guard edit.confidence.isFinite, edit.confidence >= 0.7 else { return nil }
+            if edit.action == .addItem {
+                let name = edit.itemName.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard edit.itemID == nil, !name.isEmpty, name.count <= 120,
+                      seenAddNames.insert(normalize(name)).inserted else { return nil }
+                let raw = edit.amount ?? 1
+                guard raw.isFinite, (1...250).contains(raw), raw.rounded() == raw else { return nil }
+                var change = InventoryProposalBatch.reviewableAdd(name: name, quantity: Int(raw),
+                                                                    origin: .assistant, reason: "Suggested on this device")
+                change.isConfirmed = false
+                valid.append(change)
+                continue
+            }
+            guard let rawID = edit.itemID, let id = UUID(uuidString: rawID),
+                  let item = items.first(where: { $0.id == id }),
+                  seenIDs.insert(id).inserted else { return nil }
+            let action: InventoryChangeAction
+            switch edit.action {
+            case .markOut:
+                action = .remove
+            case .consume, .restock, .setQuantity:
+                guard let raw = edit.amount, raw.isFinite, (1...250).contains(raw),
+                      raw.rounded() == raw else { return nil }
+                let amount = Int(raw)
+                let delta: Int
+                switch edit.action {
+                case .consume: delta = -amount
+                case .restock: delta = amount
+                case .setQuantity:
+                    guard (0...250).contains(item.quantity) else { return nil }
+                    delta = amount - item.quantity
+                default: return nil
+                }
+                guard delta != 0, (delta > 0 || -delta < item.quantity) else { return nil }
+                action = .adjustQuantity(delta: delta)
+            case .addItem:
+                return nil
+            }
+            valid.append(ProposedChange(itemID: id, displayName: item.name, action: action,
+                                        reason: "Suggested on this device", isConfirmed: false))
+        }
+        return valid
+    }
+
+    private static func withUncoveredLocalChanges(_ changes: [ProposedChange],
+                                                   local: [ProposedChange]) -> [ProposedChange] {
+        let coveredIDs = Set(changes.compactMap { $0.itemID })
+        let coveredNames = Set(changes.compactMap { change -> String? in
+            if case .add(let name, _, _, _, _) = change.action { return normalize(name) }
+            return nil
+        })
+        return changes + local.filter { change in
+            if let id = change.itemID { return !coveredIDs.contains(id) }
+            if case .add(let name, _, _, _, _) = change.action { return !coveredNames.contains(normalize(name)) }
+            return false
         }
     }
 
@@ -1268,6 +1339,7 @@ struct ReconcileSheet: View {
 struct QuickUpdateSheet: View {
     @Environment(AppSession.self) var session
     @Environment(\.dismiss) var dismiss
+    @Environment(\.stockedLayout) private var layout
 
     @State private var text = ""
     @State private var parser = InventoryIntentParser()
@@ -1283,84 +1355,51 @@ struct QuickUpdateSheet: View {
         "I used the rest of the lemon pepper",
         "Finished the milk and eggs",
         "Bought tofu, rice, and oat milk",
-        "Down to about half the rice",
-        "Clear all my inventory"
+        "Down to about half the rice"
     ]
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    Text("Tell me what you bought, used, or ran out of — in your own words. I'll suggest the changes and you confirm them.")
-                        .scaledFont(14).foregroundStyle(session.themeTextColor.opacity(0.7))
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Tell Stocked what you bought, used, or ran out of. Review the suggestions before applying them.")
+                        .font(.stockedBody)
+                        .foregroundStyle(session.themeSecondaryText)
                         .fixedSize(horizontal: false, vertical: true)
 
-                    // Input
-                    ZStack(alignment: .topLeading) {
-                        if text.isEmpty {
-                            Text("e.g. \"I finished the milk and used half the rice\"")
-                                .stockedTextEditorPlaceholder()
-                        }
-                        TextEditor(text: $text)
-                            .stockedTextEditorContent(minimumHeight: 110)
-                            .focused($focused)
-                    }
-                    .stockedInputSurface()
+                    updateField
 
                     if let err = parser.lastError {
-                        Text(err).scaledFont(13).foregroundStyle(Color.stockedErrorInk)
+                        Text(err).font(.stockedBody).foregroundStyle(Color.stockedErrorInk)
                     }
                     if noChangesNote {
-                        Text("I couldn't find anything to change from that. Try naming specific items.")
-                            .scaledFont(13).foregroundStyle(session.themeTextColor.opacity(0.7))
+                        Text("No changes found. Try naming specific items.")
+                            .font(.stockedBody).foregroundStyle(session.themeSecondaryText)
                     }
 
-                    // Examples
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("TRY").scaledFont(10, weight: .bold).tracking(1)
-                            .foregroundStyle(session.themeTextColor.opacity(0.7))
-                        ForEach(examples, id: \.self) { ex in
-                            Button { text = ex; focused = false } label: {
-                                HStack(spacing: 8) {
-                                    Image(systemName: "quote.bubble").scaledFont(12)
-                                    Text(ex).scaledFont(13)
-                                    Spacer()
-                                }
-                                .foregroundStyle(session.themeTextColor.opacity(0.7))
-                                .padding(.horizontal, 12).padding(.vertical, 9)
-                                .background(session.themeTextColor.opacity(0.05))
-                                .clipShape(Capsule())
-                            }.buttonStyle(.plain)
+                    Button { Task { await runParse() } } label: {
+                        HStack {
+                            if parser.isParsing { ProgressView().tint(Color.stockedWhite) }
+                            Text(parser.isParsing ? "Reading…" : "Review Changes")
                         }
                     }
+                    .stockedPrimary()
+                    .disabled(parser.isParsing || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                    exampleRows
                 }
                 .padding(20)
             }
-            .background(session.themeBgColor.ignoresSafeArea())
+            .scrollDismissesKeyboard(.interactively)
+            .background(session.themeCardColor.ignoresSafeArea())
             .navigationTitle("Quick Update")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("Cancel") { dismiss() }.foregroundStyle(session.themeTextColor.opacity(0.7))
+                    Button("Cancel") { dismiss() }.foregroundStyle(session.accentColor)
                 }
             }
-            .safeAreaInset(edge: .bottom) {
-                Button { Task { await runParse() } } label: {
-                    HStack {
-                        if parser.isParsing { ProgressView().tint(.white) }
-                        Text(parser.isParsing ? "Reading…" : "Review changes")
-                            .scaledFont(16, weight: .semibold)
-                    }
-                    .foregroundStyle(Color.stockedWhite)
-                    .frame(maxWidth: .infinity).padding(.vertical, 15)
-                    .background(text.trimmingCharacters(in: .whitespaces).isEmpty ? Color.gray.opacity(0.5) : session.themeButtonColor)
-                    .clipShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .disabled(parser.isParsing || text.trimmingCharacters(in: .whitespaces).isEmpty)
-                .padding(.horizontal, 20).padding(.bottom, 12)
-            }
-            .sheet(item: $reviewPayload) { payload in
+            .stockedSheet(item: $reviewPayload) { payload in
                 ReconcileSheet(
                     title: "Confirm Changes",
                     subtitle: "Here's what I understood. Uncheck anything that's wrong, then apply.",
@@ -1370,6 +1409,69 @@ struct QuickUpdateSheet: View {
                 ).environment(session)
             }
         }
+        .stockedPresentationSurface(canvasColor: session.themeCardColor)
+        .presentationBackground(session.themeCardColor)
+    }
+
+    private var updateField: some View {
+        let border = RoundedRectangle(cornerRadius: layout.controlCornerRadius, style: .continuous)
+        return TextField(
+            "Inventory update",
+            text: $text,
+            prompt: Text("I finished the milk and used half the rice").foregroundColor(session.themeSecondaryText),
+            axis: .vertical
+        )
+        .textFieldStyle(.plain)
+        .lineLimit(2...4)
+        .font(.stockedBody)
+        .foregroundStyle(session.themeTextColor)
+        .tint(session.accentColor)
+        .focused($focused)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, layout.controlHorizontalPadding)
+        .padding(.vertical, 10)
+        .frame(minHeight: layout.minimumControlHeight)
+        .background(session.themeCardColor, in: border)
+        .overlay {
+            border.strokeBorder(focused ? session.themeContrastAccent : session.themeTextColor.opacity(0.18))
+                .allowsHitTesting(false)
+        }
+    }
+
+    private var exampleRows: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Examples")
+                .font(.stockedBodyBold)
+                .foregroundStyle(session.themeTextColor)
+                .accessibilityAddTraits(.isHeader)
+                .padding(.bottom, 4)
+
+            ForEach(examples, id: \.self) { example in
+                Divider().overlay(session.themeTextColor.opacity(0.12))
+                Button {
+                    text = example
+                    focused = false
+                } label: {
+                    HStack(spacing: 8) {
+                        Text(example)
+                            .font(.stockedBody)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 8)
+                        Image(systemName: "arrow.up.left")
+                            .font(.caption)
+                            .foregroundStyle(session.themeSecondaryText)
+                            .accessibilityHidden(true)
+                    }
+                    .foregroundStyle(session.themeTextColor)
+                    .padding(.vertical, 4)
+                    .frame(minHeight: layout.minimumControlHeight)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Fills the update field")
+            }
+        }
+        .padding(.top, 8)
     }
 
     private func runParse() async {

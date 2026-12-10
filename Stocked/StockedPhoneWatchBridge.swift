@@ -204,6 +204,16 @@ import Observation
         guard sharing else { return .init(scope: journal.scope, revision: journal.revision, date: now, enabled: false, grocery: [], inventory: [], recipes: [], meals: [], detail: nil, permissions: [], totals: [0,0,0,0], notice: "Open Stocked on iPhone, sign in and enable Watch sharing.") }
         let groceries = slice(store.groceryItems.sorted { $0.isChecked == $1.isChecked ? $0.name < $1.name : !$0.isChecked }, section: "grocery", size: 80, name: { $0.name })
         let inventory = slice(store.inventoryItems.sorted { ($0.expirationDate ?? .distantFuture) < ($1.expirationDate ?? .distantFuture) }, section: "inventory", size: 60, name: { $0.name })
+        let expiring = store.expiringSoonItems.filter { $0.quantity > 0 }
+        let expiryGlance = KitchenWatch.ExpiryGlance(
+            items: Array(expiring.lazy.compactMap { item -> KitchenWatch.ExpiryGlance.Item? in
+                guard let expiry = item.expirationDate else { return nil }
+                let name = KitchenWatch.text(item.name)
+                guard !name.isEmpty else { return nil }
+                return .init(id: item.id, name: name, location: KitchenWatch.text(item.zone, limit: 32), expiry: expiry)
+            }.prefix(KitchenWatch.ExpiryGlance.limit)),
+            total: expiring.count
+        )
         let summaries = store.userRecipes.map { KitchenWatch.Recipe(id: $0.id, title: KitchenWatch.text($0.title), time: KitchenWatch.text($0.cookTime, limit: 40), servings: $0.servings, favorite: $0.isFavorited, generated: false) }
             + store.savedGeneratedRecipes.filter { !$0.isHidden }.map { KitchenWatch.Recipe(id: $0.id, title: KitchenWatch.text($0.title), time: KitchenWatch.text($0.cookTime, limit: 40), servings: $0.servings, favorite: $0.isFavorited, generated: true) }
         let recipes = slice(summaries.sorted { $0.favorite == $1.favorite ? $0.title < $1.title : $0.favorite }, section: "recipes", size: 30, name: { $0.title })
@@ -224,7 +234,8 @@ import Observation
             recipes: recipes.0, meals: meals.0.map { .init(id: $0.id, title: KitchenWatch.text($0.title), date: Calendar.current.date(byAdding: .day, value: $0.dayIndex, to: Calendar.current.startOfDay(for: now)) ?? now, slot: $0.mealType, servings: $0.servings, cooked: $0.isCooked, revision: $0.updatedAt.isFinite ? $0.updatedAt : 0) },
             detail: detail, permissions: HouseholdPermission.allCases.filter { ["view", "groceryAdd", "groceryEdit", "groceryRemove", "inventoryAdd", "inventoryEdit", "recipeEdit", "mealPlanEdit"].contains($0.rawValue) && HouseholdSync.shared.can($0) }.map(\.rawValue),
             totals: [groceries.1, inventory.1, recipes.1, meals.1], limited: groceries.1 > groceries.0.count || inventory.1 > inventory.0.count || recipes.1 > recipes.0.count || meals.1 > meals.0.count,
-            offsets: ["grocery": groceries.2, "inventory": inventory.2, "recipes": recipes.2, "meals": meals.2], queries: ["grocery": groceries.3, "inventory": inventory.3, "recipes": recipes.3, "meals": meals.3], preferredStore: KitchenWatch.text(appSession?.preferredStore ?? "", limit: 80))
+            offsets: ["grocery": groceries.2, "inventory": inventory.2, "recipes": recipes.2, "meals": meals.2], queries: ["grocery": groceries.3, "inventory": inventory.3, "recipes": recipes.3, "meals": meals.3], preferredStore: KitchenWatch.text(appSession?.preferredStore ?? "", limit: 80),
+            expiryGlance: expiryGlance.isValid ? expiryGlance : nil)
     }
     private func recipeDetail(id: UUID, title: String, servings: Int, ingredients: [String], steps: [String], source: String) -> KitchenWatch.RecipeDetail {
         let tooLarge = ingredients.count > 80 || steps.count > 60 || ingredients.contains { $0.count > 300 } || steps.contains { $0.count > 1200 }

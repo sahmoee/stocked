@@ -118,17 +118,17 @@ enum QAEnvironmentSnapshot {
     /// matters; naming only what is switched on makes the line read as a fact.
     static var accessibilityFlags: [String] {
         var on: [String] = []
-        if UIAccessibility.isVoiceOverRunning          { on.append("VoiceOver") }
-        if UIAccessibility.isSwitchControlRunning      { on.append("Switch Control") }
-        if UIAccessibility.isReduceMotionEnabled       { on.append("Reduce Motion") }
+        if UIAccessibility.isVoiceOverRunning { on.append("VoiceOver") }
+        if UIAccessibility.isSwitchControlRunning { on.append("Switch Control") }
+        if UIAccessibility.isReduceMotionEnabled { on.append("Reduce Motion") }
         if UIAccessibility.isReduceTransparencyEnabled { on.append("Reduce Transparency") }
-        if UIAccessibility.isBoldTextEnabled           { on.append("Bold Text") }
+        if UIAccessibility.isBoldTextEnabled { on.append("Bold Text") }
         if UIAccessibility.isDarkerSystemColorsEnabled { on.append("Increase Contrast") }
-        if UIAccessibility.isInvertColorsEnabled       { on.append("Invert Colours") }
-        if UIAccessibility.isGrayscaleEnabled          { on.append("Grayscale") }
-        if UIAccessibility.isSpeakScreenEnabled        { on.append("Speak Screen") }
-        if UIAccessibility.isGuidedAccessEnabled       { on.append("Guided Access") }
-        if isAccessibilityTextSize                     { on.append("accessibility text size") }
+        if UIAccessibility.isInvertColorsEnabled { on.append("Invert Colours") }
+        if UIAccessibility.isGrayscaleEnabled { on.append("Grayscale") }
+        if UIAccessibility.isSpeakScreenEnabled { on.append("Speak Screen") }
+        if UIAccessibility.isGuidedAccessEnabled { on.append("Guided Access") }
+        if isAccessibilityTextSize { on.append("accessibility text size") }
         return on
     }
 

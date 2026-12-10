@@ -52,7 +52,7 @@ enum CookNowCompute {
         var readyNow: [ClassifiedRecipe] = []
         /// Recipes with an in-stock substitution awaiting review (also Ready Now).
         var needsReview: [ClassifiedRecipe] = []
-        /// Almost Ready: three or more unresolved after substitutions, closest first.
+        /// Closest matches: incomplete plans or reserved stock, closest first.
         var almostReady: [ClassifiedRecipe] = []
         /// Compatibility alias for the three-plus population.
         var morePossibilities: [ClassifiedRecipe] = []
@@ -68,17 +68,17 @@ enum CookNowCompute {
 
         /// Derive the four tier lists from `classified`, once.
         fileprivate mutating func buildTiers() {
-            readyNow = classified.filter { $0.isActionableCookNowOption }.sorted {
-                if $0.unresolvedCount != $1.unresolvedCount {
-                    return $0.unresolvedCount < $1.unresolvedCount
-                }
-                // RL-004 — reservation-touching recipes sink below equally-ready
-                // free ones; they are "ready if plans change", not fully safe.
-                return !$0.usesReservedIngredients && $1.usesReservedIngredients
+            func key(_ c: ClassifiedRecipe) -> UseUpScore.RankKey {
+                UseUpScore.RankKey(unresolved: c.unresolvedCount, usesReserved: c.usesReservedIngredients,
+                                   readinessRank: c.readiness.rawValue, score: c.useUpScore ?? 0)
             }
+            // RL-004 reservations sink below equally-ready free recipes; the use-soon score only breaks
+            // ties after readiness (see UseUpScore.ranksBefore).
+            readyNow = classified.filter(\.canShowReadyWithoutPlanChanges)
+                .sorted { UseUpScore.ranksBefore(key($0), key($1)) }
             needsReview = classified.filter { $0.readiness == .swapNeedsReview }
-            almostReady = classified.filter { $0.readiness != .excluded && $0.unresolvedCount >= 3 }
-                .sorted { $0.unresolvedCount < $1.unresolvedCount }
+            almostReady = classified.filter(\.isClosestCookNowOption)
+                .sorted { UseUpScore.ranksBefore(key($0), key($1)) }
             morePossibilities = CookNowEngine.morePossibilities(in: classified)
         }
     }
@@ -171,6 +171,7 @@ enum CookNowCompute {
         k += "|" + FamilyProfileStore.shared.profiles.filter(\.isPresent)
             .flatMap(\.dislikes).sorted().joined(separator: ",")
         k += "|" + sessionComponent(session)
+        k += "|day:" + UseUpScore.dayStamp(now: Date(), calendar: Calendar.current)
         return k
     }
 
@@ -286,7 +287,8 @@ enum CookNowCompute {
             var recipe = row.recipe
             recipe.imageData = nil
             return ClassifiedRecipe(recipe: recipe, readiness: row.readiness,
-                                    resolutions: row.resolutions, usesReserved: row.usesReserved)
+                                    resolutions: row.resolutions, usesReserved: row.usesReserved,
+                                    useUpScore: row.useUpScore)
         }
         copy.buildTiers()
         return copy
@@ -300,7 +302,8 @@ enum CookNowCompute {
         var restored = output
         restored.classified = output.classified.map { row in
             ClassifiedRecipe(recipe: current[row.id] ?? row.recipe, readiness: row.readiness,
-                             resolutions: row.resolutions, usesReserved: row.usesReserved)
+                             resolutions: row.resolutions, usesReserved: row.usesReserved,
+                             useUpScore: row.useUpScore)
         }
         restored.buildTiers()
         return restored
@@ -320,14 +323,17 @@ enum CookNowCompute {
         let familyDislikes = FamilyProfileStore.shared.profiles.filter(\.isPresent).flatMap(\.dislikes)
         let reserved = ReservationLedger.shared.snapshot.reservedNames
         let sessionKey = sessionComponent(session)
+        let dayStamp = UseUpScore.dayStamp(now: Date(), calendar: Calendar.current)
         return await Task.detached(priority: .utility) {
-            var parts = ["cook-now-output-v2", scope]
+            var parts = ["cook-now-output-v5", scope, dayStamp]
             parts += inventory.sorted { $0.id.uuidString < $1.id.uuidString }.map {
-            "i|\($0.id)|\($0.updatedAt)|\($0.name.lowercased())|\($0.quantity)|\($0.level)|\($0.quantityUsed ?? -1)|\($0.expirationDate?.timeIntervalSince1970 ?? -1)"
+            "i|\($0.id)|\($0.updatedAt)|\($0.name.lowercased())|\($0.quantity)|\($0.level)|\($0.quantityUsed ?? -1)|\($0.sizeAmount ?? -1)|\($0.sizeUnit ?? "")|\($0.expirationDate?.timeIntervalSince1970 ?? -1)"
             }
             parts += recipes.sorted { $0.id.uuidString < $1.id.uuidString }.map {
-            let ingredients = $0.ingredients.map { "\($0.name.lowercased()):\($0.isOptional)" }.joined(separator: ";")
-            return "r|\($0.id)|\($0.updatedAt)|\(ingredients)"
+            let ingredients = $0.ingredients.map {
+                "\($0.name.lowercased()):\($0.isOptional):\($0.quantity ?? -1):\($0.unit ?? ""):\($0.amount):\($0.prep ?? ""):\($0.notes ?? "")"
+            }.joined(separator: ";")
+            return "r|\($0.id)|\($0.updatedAt)|\($0.title)|\(ingredients)"
             }
             parts += generated.sorted { $0.id.uuidString < $1.id.uuidString }.map {
             "g|\($0.id)|\($0.updatedAt)|" + $0.ingredients.map { $0.name.lowercased() }.joined(separator: ";")
@@ -353,6 +359,7 @@ enum CookNowCompute {
         let discover: [OnlineRecipe]
         let includeDerived: Bool
         let inventoryTokens: Set<String>
+        let inventory: [LocalInventoryItem]
         let inStock: [String]
         let substituteStock: [String]
         let availableNames: Set<String>
@@ -364,6 +371,7 @@ enum CookNowCompute {
         let overrides: [String: IngredientOverride]
         let reservedNames: Set<String>
         let inventoryEmpty: Bool
+        let expiring: [ExpiringStock]
     }
 
     private static func compute(store: GuestDataStore, session: CookNowSession?, recipes suppliedRecipes: [UserRecipe]? = nil) -> Output {
@@ -408,6 +416,7 @@ enum CookNowCompute {
                      discover: suppliedRecipes == nil ? OnlineRecipesLoader.shared.recipes : [],
                      includeDerived: suppliedRecipes == nil,
                      inventoryTokens: RecipeAdapter.screenTokens(inStock.joined(separator: " ")),
+                     inventory: store.inventoryItems,
                      inStock: inStock,
                      substituteStock: store.inventoryItems.filter { $0.level > 0 }.map { $0.name.lowercased() },
                      availableNames: availableNames, allergens: allergens, dislikes: dislikes,
@@ -416,7 +425,29 @@ enum CookNowCompute {
                      confirmed: session?.confirmedSubstitutionKeys ?? [],
                      overrides: session?.overridesSnapshotForEngine ?? [:],
                      reservedNames: ledger.snapshot.reservedNames,
-                     inventoryEmpty: store.inventoryItems.isEmpty)
+                     inventoryEmpty: store.inventoryItems.isEmpty,
+                     expiring: expiringStock(store: store))
+    }
+
+    private static func expiringStock(store: GuestDataStore) -> [ExpiringStock] {
+        UseUpScore.expiring(
+            items: store.inventoryItems.map { ($0.name, $0.expirationDate,
+                                               $0.effectiveLevel > KitchenAvailability.availableFillFloor) },
+            now: Date(), calendar: Calendar.current)
+    }
+
+    nonisolated private static func scoringUseUp(_ rows: [ClassifiedRecipe], expiring: [ExpiringStock]) -> [ClassifiedRecipe] {
+        guard !expiring.isEmpty else { return rows }
+        return rows.map { row in
+            guard row.readiness != .excluded else { return row }
+            var copy = row
+            let direct = row.resolutions.filter { if case .inStock = $0.status { return true }; return false }.map(\.name)
+            let required = row.recipe.ingredients.filter { !$0.isOptional }.count
+            let score = UseUpScore.score(inStockRequired: direct, requiredCount: required, expiring: expiring,
+                                         namesMatch: { KitchenAvailability.nameMatches($0, $1) })
+            copy.useUpScore = score > 0 ? score : nil
+            return copy
+        }
     }
 
     nonisolated private static func compute(_ input: Input, cancellable: Bool) -> Output? {
@@ -470,7 +501,8 @@ enum CookNowCompute {
             allergens: input.allergens,
             dislikes: input.dislikes,
             confirmedSubstitutions: input.confirmed,
-            overrides: input.overrides
+            overrides: input.overrides,
+            quantityInventory: input.inventory
         )
 
         var classified: [ClassifiedRecipe] = []
@@ -485,8 +517,9 @@ enum CookNowCompute {
         // RL-004 — stamp recipes that would consume reservations held by the
         // meal plan, so no surface presents them as fully safe. The ledger is
         // revision-cached, so this is a no-op unless the plan/inventory moved.
-        let annotated = CookNowEngine.annotatingReservations(classified,
-                                                             reservedNames: input.reservedNames)
+        let annotated = scoringUseUp(CookNowEngine.annotatingReservations(classified,
+                                                             reservedNames: input.reservedNames),
+                                     expiring: input.expiring)
 
         var out = Output()
         out.classified = annotated
@@ -544,15 +577,17 @@ enum CookNowCompute {
             allergens: (store.cookingProfile.allergens + family.activeAllergens).filter { !$0.isEmpty },
             dislikes: family.profiles.filter(\.isPresent).flatMap(\.dislikes),
             confirmedSubstitutions: session?.confirmedSubstitutionKeys ?? [],
-            overrides: session?.overridesSnapshotForEngine ?? [:]
+            overrides: session?.overridesSnapshotForEngine ?? [:],
+            quantityInventory: store.inventoryItems
         )
         let classified = engine.classify(recipe) { name in
             lookup[name.lowercased().trimmingCharacters(in: .whitespaces), default: []]
         }
         let ledger = ReservationLedger.shared
         ledger.refreshIfNeeded(store: store)
-        return CookNowEngine.annotatingReservations([classified],
-                                                    reservedNames: ledger.snapshot.reservedNames).first ?? classified
+        let annotated = CookNowEngine.annotatingReservations([classified],
+                                                    reservedNames: ledger.snapshot.reservedNames)
+        return scoringUseUp(annotated, expiring: expiringStock(store: store)).first ?? classified
     }
 }
 

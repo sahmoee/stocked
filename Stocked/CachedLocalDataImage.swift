@@ -51,7 +51,6 @@ struct StockedKitchenArtwork: View {
                 Color.clear
             }
         }
-        .saturation(session.lightTheme == .tan || resolvedAsset.hasPrefix("pastel_") ? 1 : 0.78)
         .task(id: "\(resolvedAsset):\(scrollActivity.mayLoadVisibleImages)") {
             guard scrollActivity.mayLoadVisibleImages else { return }
             var completedRetries = 0
@@ -172,6 +171,7 @@ struct CachedLocalDataImage<Placeholder: View>: View {
                 placeholder
             }
         }
+        .frame(width: width, height: height)
         .task(id: taskID) {
             await loadImage(for: taskID, activity: scrollActivity)
         }

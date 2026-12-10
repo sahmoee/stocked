@@ -27,8 +27,8 @@ struct RecipeHeroImage: View {
 
 // MARK: - RecipeVaultView
 enum RecipeVaultSheet: Identifiable {
-    case options, createRoute, browse
-    var id: Int { switch self { case .options: return 0; case .createRoute: return 1; case .browse: return 2 } }
+    case options, createRoute, browse, readyToCook
+    var id: Int { switch self { case .options: return 0; case .createRoute: return 1; case .browse: return 2; case .readyToCook: return 3 } }
 }
 
 struct RecipeVaultView: View {
@@ -40,6 +40,7 @@ struct RecipeVaultView: View {
     @State private var selectedTab       = 0
     @State private var showBrowseOnline  = false
     @State private var showCreate        = false
+    @State private var showReadyToCook   = false
     @State private var createRoute: RecipeCreateRoute? = nil
     @State private var recipeSearch      = ""
     @State private var showRecipeSearch  = false   // header search → recipe-only search
@@ -55,8 +56,6 @@ struct RecipeVaultView: View {
     // lands on the card the user opened instead of resetting every rail to its start.
     @State private var recipeRailPositions: [String: String] = [:]
     @State private var recipeRailActivities: [String: StockedScrollActivity] = [:]
-    @AppStorage("stocked.aiRecipesNotified") private var aiRecipesNotified = false
-    @State private var showAIRecipesNotifyAlert = false
     @State private var prefetchScope = UUID().uuidString
     // #248 — Discover (online recipes below the hub)
     @State private var onlineLoader = OnlineRecipesLoader.shared
@@ -349,22 +348,23 @@ struct RecipeVaultView: View {
 
     private var referenceRecipeDestinations: some View {
         StockedEqualHeightGrid(items: [0, 1, 2], id: \.self,
-            columns: layoutMetrics.gridColumns(minimum: 105, maximum: 3, spacing: 12).count) { destination in
+            columns: layoutMetrics.isAccessibilityText || layoutMetrics.contentWidth < 570 ? 1 :
+                layoutMetrics.gridColumns(minimum: 190, maximum: 3, spacing: 12).count) { destination in
             switch destination {
             case 0:
-                referenceDestinationCard(image: "recipes_collection", title: "My Collection",
+                referenceDestinationCard(image: "pantry_favorites", title: "My Collection",
                     subtitle: "Recipes you’ve saved, created & loved.",
                     detail: "\(hubStats.saved) recipe\(hubStats.saved == 1 ? "" : "s")") {
                     navTarget = .saved
                 }
             case 1:
-                referenceDestinationCard(image: "recipes_ready", title: "Ready to Cook",
+                referenceDestinationCard(image: "cook_photo_now", title: "Ready to Cook",
                     subtitle: "Recipes that match your kitchen.", detail: nil) {
                     // Was the unmatched web browser; this card promises kitchen matches.
-                    navTarget = .readyToCook
+                    showReadyToCook = true
                 }
             default:
-                referenceDestinationCard(image: "recipes_past", title: "Past Meals",
+                referenceDestinationCard(image: "cook_photo_leftovers", title: "Past Meals",
                     subtitle: "Find something worth making again.", detail: nil) {
                     navTarget = .cooked
                 }
@@ -374,43 +374,16 @@ struct RecipeVaultView: View {
 
     private func referenceDestinationCard(image: String, title: String, subtitle: String,
                                           detail: String?, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 4) {
-                StockedKitchenArtwork(asset: image)
-                    .frame(height: dynamicTypeSize.isAccessibilitySize ? 56 : 72)
-                    .frame(maxWidth: .infinity)
-                Text(title).font(.stockedSans(13, weight: .bold, relativeTo: .footnote)).foregroundStyle(session.themeTextColor)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text(subtitle).font(.stockedSans(10.5, relativeTo: .caption2)).foregroundStyle(session.themeSecondaryText).lineSpacing(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 6)
-                HStack {
-                    if let detail { Text(detail).font(.stockedSans(10, weight: .semibold, relativeTo: .caption2)).foregroundStyle(session.accentColor).fixedSize(horizontal: false, vertical: true) }
-                    Spacer()
-                    Image(systemName: "chevron.right").font(.stockedSans(11, weight: .bold, relativeTo: .caption2))
-                        .foregroundStyle(session.themeTextColor)
-                        .frame(minWidth: 25, minHeight: 25).padding(4)
-                        .background(session.accentColor.opacity(0.12)).clipShape(Circle())
-                }
-            }
-            .frame(
-                maxWidth: .infinity,
-                minHeight: RecipeCardStyle.destinationHeight(
-                    isAccessibilitySize: dynamicTypeSize.isAccessibilitySize),
-                maxHeight: .infinity,
-                alignment: .topLeading
-            )
-            .padding(10)
-            .stockedPastelCard(radius: 13)
-            .overlay(RoundedRectangle(cornerRadius: 13).stroke(session.themeTextColor.opacity(0.1), lineWidth: 1))
-            .shadow(color: .black.opacity(0.07), radius: 6, y: 3)
-        }.buttonStyle(.plain)
+        CookPhotoButton(title: title, detail: subtitle, secondaryDetail: detail,
+                        assetName: image,
+                        minimumHeight: RecipeCardStyle.destinationHeight(
+                            isAccessibilitySize: dynamicTypeSize.isAccessibilitySize) ?? 135,
+                        action: action)
     }
 
     private var referenceAICard: some View {
         Button {
-            aiRecipesNotified = true
-            showAIRecipesNotifyAlert = true
+            createRoute = .ai
         } label: {
             referenceAIHorizontalContent
             .padding(.horizontal, 12)
@@ -419,12 +392,8 @@ struct RecipeVaultView: View {
             .stockedPastelCard(fill: StockedPastel.oat(session.isDarkMode), radius: 14)
         }
         .buttonStyle(.plain)
-        .a11yButton(aiRecipesNotified ? "Create with Stocked AI, you're on the list" : "Create with Stocked AI, notify me")
-        .alert("You're on the list!", isPresented: $showAIRecipesNotifyAlert) {
-            Button("Got it", role: .cancel) {}
-        } message: {
-            Text("We'll let you know when Stocked AI can turn your ideas into recipes.")
-        }
+        .a11yButton("Create with Stocked AI")
+        .accessibilityIdentifier("recipes.reference.createAI")
         .coachmarkAnchor("recipes.createAI")
     }
 
@@ -462,7 +431,7 @@ struct RecipeVaultView: View {
     }
 
     private var referenceAIAction: some View {
-        Text(aiRecipesNotified ? "You're in!" : "Notify me")
+        Text("Create")
             .font(.stockedSans(11, weight: .bold, relativeTo: .caption))
             .foregroundStyle(Color.stockedCharcoal)
             .padding(.horizontal, 12)
@@ -686,10 +655,10 @@ struct RecipeVaultView: View {
                         .coachmarkAnchor("recipes.categories")
                     hubActionCard(icon: "sparkles", tint: Color.stockedGold,
                                   label: "Create with AI",
-                                  subtitle: aiRecipesNotified ? "You're in!" : "Notify me") {
-                            aiRecipesNotified = true
-                            showAIRecipesNotifyAlert = true
+                                  subtitle: RecipeGeneratorAI.isOnDeviceAvailable ? "Describe a dish" : "Requires Apple Intelligence") {
+                            createRoute = .ai
                         }
+                        .accessibilityIdentifier("recipes.hub.createAI")
                         .coachmarkAnchor("recipes.createAI")
                     hubActionCard(icon: "globe", tint: Color.stockedInfo,
                                   label: "Sources",
@@ -799,15 +768,16 @@ struct RecipeVaultView: View {
         }
         // Both bools still exist (child views bind to them), but they feed ONE
         // .sheet(item:) — two stacked .sheet modifiers fire unreliably in SwiftUI.
-        .sheet(item: Binding<RecipeVaultSheet?>(
+        .stockedSheet(item: Binding<RecipeVaultSheet?>(
             get: {
                 if createRoute != nil { return .createRoute }
                 if showCreate { return .options }
                 if showBrowseOnline { return .browse }
+                if showReadyToCook { return .readyToCook }
                 return nil
             },
             set: { newValue in
-                if newValue == nil { showCreate = false; showBrowseOnline = false; createRoute = nil }
+                if newValue == nil { showCreate = false; showBrowseOnline = false; createRoute = nil; showReadyToCook = false }
             }
         ), onDismiss: { }) { sheet in
             switch sheet {
@@ -822,6 +792,8 @@ struct RecipeVaultView: View {
             case .browse:
                 RecipeBrowseOnlineSheet(showBrowseOnline: $showBrowseOnline)
                     .stockedPresentationSurface(width: .readable)
+            case .readyToCook:
+                StockedContextSheet { CookNowResultsView(focus: .readyFirst) }
             }
         }
         .navigationDestination(item: $navTarget) { target in
@@ -862,7 +834,7 @@ struct RecipeVaultView: View {
             case .cuisineBrowse:
                 CuisineBrowseView().environment(session)
             case .online(let recipe):
-                OnlineRecipeDetailView(recipe: recipe).environment(session)   // #248
+                UserRecipeDetailView(recipe: StockedRecipeDetail.recipe(from: recipe)).environment(session)   // #248
             case .sources:
                 SourcesBrowserView(pool: discoverSnapshot.pool,
                                    onOpenRecipe: { navTarget = .online($0) },
@@ -910,7 +882,7 @@ struct RecipeVaultView: View {
                 }
             }
         }
-        .sheet(isPresented: $showRecipeSearch) {
+        .stockedSheet(isPresented: $showRecipeSearch) {
             recipeSearchSheet
         }
         .onReceive(NotificationCenter.default.publisher(for: .stockedPopToRoot)) { _ in
@@ -1280,7 +1252,7 @@ struct RecipeVaultView: View {
                 if let hero = split.hero { discoverHero(hero).padding(.bottom, 16) }
                 if !split.popular.isEmpty { discoverRail("Popular right now", split.popular) }
                 if !split.dinners.isEmpty { discoverRail("Dinner ideas", split.dinners) }
-                if !split.sweets.isEmpty  { discoverRail("Something sweet", split.sweets) }
+                if !split.sweets.isEmpty { discoverRail("Something sweet", split.sweets) }
                 // #FB — drinks get a small, contained highlight of their own (never
                 // mixed into the food rails; View All opens the full Drinks browser).
                 if !split.drinks.isEmpty {
@@ -1952,6 +1924,16 @@ private struct RecipeMyCollectionView: View {
                     .font(.stocked(.headline)).frame(minHeight: 44)
             }.buttonStyle(.plain).foregroundStyle(session.accentColor)
                 .padding(.horizontal, 20).padding(.bottom, 10)
+            NavigationLink { RecipeFeedInboxView() } label: {
+                Label("Recipe feeds · blogs you follow", systemImage: "dot.radiowaves.up.forward")
+                    .font(.stocked(.headline)).frame(minHeight: 44)
+            }.buttonStyle(.plain).foregroundStyle(session.accentColor)
+                .padding(.horizontal, 20).padding(.bottom, 10)
+            NavigationLink { KitchenMathView() } label: {
+                Label("Kitchen math · scale, convert, pan sizes", systemImage: "function")
+                    .font(.stocked(.headline)).frame(minHeight: 44)
+            }.buttonStyle(.plain).foregroundStyle(session.accentColor)
+                .padding(.horizontal, 20).padding(.bottom, 10)
             HStack {
                 Text("Recipes you've saved or created")
                     .scaledFont(14, weight: .bold).foregroundStyle(session.themeTextColor)
@@ -2104,12 +2086,12 @@ private struct RecipeMyCollectionView: View {
             }
         }
         .task { rebuildCollectionSnapshot() }
-        .onChange(of: recipeRevision)   { _, _ in rebuildCollectionSnapshot() }
+        .onChange(of: recipeRevision) { _, _ in rebuildCollectionSnapshot() }
         .onChange(of: inventoryRevision) { _, _ in rebuildCollectionSnapshot() }
-        .onChange(of: profileRevision)  { _, _ in rebuildCollectionSnapshot() }
-        .onChange(of: cookableSort)     { _, _ in rebuildCollectionSnapshot() }
+        .onChange(of: profileRevision) { _, _ in rebuildCollectionSnapshot() }
+        .onChange(of: cookableSort) { _, _ in rebuildCollectionSnapshot() }
         .onDisappear { snapshotTask?.cancel() }
-        .sheet(item: $mergePayload) { payload in
+        .stockedSheet(item: $mergePayload) { payload in
             RecipeMergeSheet(recipeA: payload.a, recipeB: payload.b)
                 .environment(session)
                 .stockedPresentationSurface()
@@ -2295,7 +2277,6 @@ private struct PastMealRow: View {
 
 // MARK: - For You (Premium full tab)
 
-
 // MARK: - Recipe Preview Card (#13 long-press popover preview)
 struct RecipePreviewCard: View {
     @Environment(AppSession.self) var session
@@ -2366,7 +2347,6 @@ struct RecipePreviewCard: View {
     }
 }
 
-
 // MARK: - #245 — Recipe list (hub destinations) + Collections
 /// Older Mac harvest records did not record whether a person chose Save. Keep them
 /// intact and searchable here; adopting one is an explicit, household-synced action.
@@ -2428,6 +2408,15 @@ struct RecipeListView: View {
     @State private var selected: UserRecipe? = nil
     @State private var goDetail = false
 
+    private var emptyMessage: String {
+        switch title {
+        case "Saved": return "Recipes you save appear here."
+        case "Favorites": return "Recipes you favorite appear here."
+        case "Cooked": return "Meals you mark as cooked appear here."
+        default: return "No recipes are available in this collection yet."
+        }
+    }
+
     var body: some View {
         StockedShell(showBack: true) {
             VStack(alignment: .leading, spacing: 0) {
@@ -2445,7 +2434,7 @@ struct RecipeListView: View {
                 if recipes.isEmpty {
                     StockedEmptyState(icon: "📖",
                                       title: "Nothing here yet",
-                                      subtitle: "Recipes you save will show up in \(title).")
+                                      subtitle: emptyMessage)
                 } else {
                     LazyVStack(spacing: 8) {
                         ForEach(recipes) { recipe in

@@ -149,7 +149,6 @@ struct CuisineRecipesView: View {
     @State private var loading = true
     @State private var selected: OnlineRecipe? = nil
 
-
     var body: some View {
         StockedShell(showBack: true, scrollDisabled: false, titleText: area) {
             Group {
@@ -182,7 +181,7 @@ struct CuisineRecipesView: View {
                 }
             }
             .navigationDestination(item: $selected) { recipe in
-                OnlineRecipeDetailView(recipe: recipe).environment(session)
+                UserRecipeDetailView(recipe: StockedRecipeDetail.recipe(from: recipe)).environment(session)
             }
             .task {
                 guard recipes.isEmpty else { return }

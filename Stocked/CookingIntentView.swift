@@ -49,7 +49,6 @@ struct CookingIntentView: View {
                 .padding(.horizontal, CookStyle.screenHPad)
 
                 affirmation
-
             }
             .navigationDestination(isPresented: $goDiscovery) {
                 if let cs = cookSession { PreparationDiscoveryView().environment(cs) }
@@ -57,7 +56,7 @@ struct CookingIntentView: View {
             .navigationDestination(isPresented: $goPlan) {
                 if let cs = cookSession { CookingMethodComparisonView().environment(cs) }
             }
-            .sheet(isPresented: $showAddScope) {
+            .stockedSheet(isPresented: $showAddScope) {
                 if let cs = cookSession { addScopeSheet(cs) }
             }
         }

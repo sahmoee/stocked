@@ -101,8 +101,7 @@ struct SocialImportSheet: View {
         // 3) Structure the VERBATIM extracted text through the same Worker route as web
         //    imports. The model is told to flag uncertainty, never to invent amounts.
         phase = .working("Structuring the recipe…")
-        if let ai = await RecipeImportAI.structure(rawText: content.combinedText,
-                                                   sourceURL: content.sourceURL),
+        if let ai = await RecipeImportAI.structure(rawText: content.combinedText),
            !ai.ingredients.isEmpty || !ai.steps.isEmpty {
             phase = .preview(content, ai)
             return

@@ -41,14 +41,67 @@ struct WatchKitchenHome: View {
                     Text("Updated \(snapshot.date, style: .relative) ago").font(.caption2).foregroundStyle(.secondary)
                 } else { Text("Open Stocked on your paired iPhone to bring your kitchen to Watch.").font(.footnote) }
             }
+            if let snapshot = store.snapshot, snapshot.enabled {
+                NavigationLink { WatchExpiryGlanceView() } label: {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Label("Use soon", systemImage: "clock")
+                        if let glance = snapshot.expiryGlance {
+                            if let first = glance.items.first {
+                                Text(first.name).lineLimit(1).font(.caption)
+                                Text(first.expiry, format: .dateTime.month(.abbreviated).day())
+                                    .font(.caption2).foregroundStyle(.secondary)
+                            } else {
+                                Text("Nothing expiring soon").font(.caption2).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+            }
             NavigationLink { WatchGroceryList() } label: { Label("Grocery list", systemImage: "cart") }
+            NavigationLink { WatchTimerView() } label: { Label(timer.running ? "Timer running" : "Kitchen timer", systemImage: "timer") }
             NavigationLink { WatchInventoryList() } label: { Label("Inventory", systemImage: "refrigerator") }
             NavigationLink { WatchRecipeList() } label: { Label("Recipes", systemImage: "book.closed") }
             NavigationLink { WatchMeals() } label: { Label("Meal plan", systemImage: "calendar") }
-            NavigationLink { WatchTimerView() } label: { Label(timer.running ? "Timer running" : "Kitchen timer", systemImage: "timer") }
             NavigationLink { WatchTools() } label: { Label("Kitchen tools", systemImage: "scalemass") }
             NavigationLink { WatchSyncSettings() } label: { Label(store.pending.isEmpty ? "Connection & settings" : "\(store.pending.count) queued changes", systemImage: "applewatch.radiowaves.left.and.right") }
         }.navigationTitle("Stocked")
+    }
+}
+
+struct WatchExpiryGlanceView: View {
+    @Environment(StockedWatchStore.self) private var store
+
+    var body: some View {
+        List {
+            if let snapshot = store.snapshot, snapshot.enabled {
+                if let glance = snapshot.expiryGlance {
+                    if glance.items.isEmpty {
+                        Label("Nothing expiring soon", systemImage: "checkmark.circle")
+                    } else {
+                        ForEach(glance.items) { item in
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(item.name).font(.headline)
+                                Text(item.expiry, format: .dateTime.weekday(.abbreviated).month(.abbreviated).day())
+                                    .font(.caption)
+                                Text(item.location).font(.caption2).foregroundStyle(.secondary)
+                            }
+                            .accessibilityElement(children: .combine)
+                        }
+                        if glance.total > glance.items.count {
+                            Text("Showing \(glance.items.count) of \(glance.total). See the full list on iPhone.")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
+                    Text("Updated \(snapshot.date, style: .relative) ago")
+                        .font(.caption2).foregroundStyle(.secondary)
+                } else {
+                    Text("Open the latest Stocked on your paired iPhone to update this list.").font(.footnote)
+                }
+                Button("Refresh from iPhone") { store.active() }
+            } else {
+                Text("Turn on Apple Watch sharing in Stocked on your iPhone.").font(.footnote)
+            }
+        }.navigationTitle("Use soon")
     }
 }
 

@@ -15,6 +15,7 @@ struct PlanAheadView: View {
     @State private var editor: PlanningEditor?
     @State private var review: PlanningReview?
     @State private var deletion: PlanningDeletion?
+    @State private var showSuggest = false
 
     private var canEdit: Bool { HouseholdSync.shared.can(.mealPlanEdit) }
     private var dateKeys: [String] {
@@ -69,7 +70,7 @@ struct PlanAheadView: View {
             .background(session.themeBgColor.ignoresSafeArea())
             .navigationTitle("Plan ahead").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-            .sheet(item: $editor) { request in
+            .stockedSheet(item: $editor) { request in
                 switch request {
                 case .template(let value, let baseline):
                     PlanTemplateEditor(template: value) { try store.saveTemplate($0, expected: baseline) }.environment(session)
@@ -79,7 +80,11 @@ struct PlanAheadView: View {
                     ScheduledMealEditor(meal: value) { try store.saveMeal($0, expected: baseline) }.environment(session)
                 }
             }
-            .sheet(item: $review) { request in
+            .stockedSheet(isPresented: $showSuggest) {
+                PlanWeekSuggestionSheet(firstDay: firstDay) { count in message = "Added \(count) suggested meals as dated plans. Review them, then add the ones you want to your active week." }
+                    .environment(session)
+            }
+            .stockedSheet(item: $review) { request in
                 PlanningReviewView(review: request) {
                     let count: Int
                     switch request.payload {
@@ -121,6 +126,7 @@ struct PlanAheadView: View {
             Text("Dates are shown as entered. Each meal keeps its schedule’s time zone.")
                 .font(.stocked(.footnote)).foregroundStyle(session.themeSecondaryText)
             Button { newDatedMeal() } label: { Label("Add a dated meal", systemImage: "plus.circle").frame(minHeight: 44) }.disabled(!canEdit)
+            Button { showSuggest = true } label: { Label("Suggest meals for this week", systemImage: "wand.and.stars").frame(minHeight: 44) }.disabled(!canEdit)
             Toggle("Show skipped meals", isOn: $showSkipped).font(.stocked(.footnote))
             if visibleMeals.isEmpty {
                 Label("Room for something good. Add a meal, or use a template from Repeats.", systemImage: "calendar")

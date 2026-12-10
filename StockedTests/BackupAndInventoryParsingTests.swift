@@ -7,6 +7,17 @@ import XCTest
 /// inventory phrase parser (InventoryChangeProposal.swift) that the existing suites don't.
 final class BackupAndInventoryParsingTests: XCTestCase {
 
+  @MainActor
+  func testLocalTransferManagerOpensWithoutCloudKitEntitlements() throws {
+    guard StockedOfflineFixtureMode.enabled else {
+      throw XCTSkip("Run without CloudKit entitlements in the disposable offline simulator.")
+    }
+    let transfer = KitchenTransferManager()
+    XCTAssertFalse(transfer.isImporting)
+    XCTAssertFalse(transfer.isExporting)
+    XCTAssertEqual(transfer.iCloudStatus, "Not checked")
+  }
+
   // MARK: - KitchenBackupCodec
 
   func testBackupSealedWithOneKeyCannotBeOpenedWithAnother() throws {
@@ -87,4 +98,28 @@ final class BackupAndInventoryParsingTests: XCTestCase {
     XCTAssertNil(parsed.sizeAmount)
     XCTAssertEqual(parsed.name, "eggs")
   }
+  @MainActor func testOnDeviceCountChangeIsExactAndUnconfirmed() throws {
+    let item = LocalInventoryItem(name: "Eggs", quantity: 5)
+    let edit = OnDeviceInventoryEdit(itemID: item.id.uuidString, itemName: "Eggs",
+                                     action: .setQuantity, amount: 2, confidence: 0.9)
+    let changes = try XCTUnwrap(InventoryIntentParser.onDeviceProposals([edit], items: [item]))
+    XCTAssertEqual(changes.count, 1)
+    XCTAssertEqual(changes.first?.itemID, item.id)
+    XCTAssertEqual(changes.first?.action, .adjustQuantity(delta: -3))
+    XCTAssertEqual(changes.first?.isConfirmed, false)
+  }
+
+  @MainActor func testOnDeviceProposalsRejectUnknownIDsAndUncertainAmounts() {
+    let item = LocalInventoryItem(name: "Eggs", quantity: 5)
+    let unknown = OnDeviceInventoryEdit(itemID: UUID().uuidString, itemName: "Eggs",
+                                        action: .markOut, amount: nil, confidence: 0.9)
+    let fractional = OnDeviceInventoryEdit(itemID: item.id.uuidString, itemName: "Eggs",
+                                           action: .restock, amount: 1.5, confidence: 0.9)
+    let uncertain = OnDeviceInventoryEdit(itemID: item.id.uuidString, itemName: "Eggs",
+                                          action: .consume, amount: 2, confidence: 0.4)
+    for edit in [unknown, fractional, uncertain] {
+      XCTAssertNil(InventoryIntentParser.onDeviceProposals([edit], items: [item]))
+    }
+  }
+
 }

@@ -95,6 +95,50 @@ struct UnitConverter {
         return cups.isFinite ? cups : nil
     }
 
+    /// Scale a recipe display line without discarding mixed fractions or range endpoints.
+    static func scaleIngredientLine(_ line: String, by factor: Double, to system: UnitSystem) -> String {
+        guard factor.isFinite, factor > 0,
+              let quantity = MeasureParser.displayQuantity(in: line) else { return line }
+        let lower = quantity.lower * factor
+        let upper = quantity.upper.map { $0 * factor }
+        guard lower.isFinite, upper?.isFinite != false else { return line }
+        let rest = quantity.remainder
+        let parts = rest.split(whereSeparator: \.isWhitespace)
+        let twoWordUnit = parts.prefix(2).joined(separator: " ")
+        let unitWords: Int
+        if parts.count >= 2, kind(of: twoWordUnit) != .count { unitWords = 2 }
+        else if let first = parts.first, kind(of: String(first)) != .count { unitWords = 1 }
+        else { unitWords = 0 }
+
+        func amountText(_ amount: Double) -> String {
+            if amount > 0, amount < 0.01 { return String(format: "%.2g", amount) }
+            return formatAmount(amount, fractionDigits: 2) ?? ""
+        }
+        func append(_ suffix: String, to value: String) -> String {
+            suffix.isEmpty ? value : value + " " + suffix
+        }
+        guard unitWords > 0 else {
+            guard factor != 1 else { return line }
+            let text = amountText(lower) + (upper.map { "–" + amountText($0) } ?? "")
+            return append(rest, to: text)
+        }
+
+        let unit = parts.prefix(unitWords).joined(separator: " ")
+        let name = parts.dropFirst(unitWords).joined(separator: " ")
+        let start = convert(amount: lower, unit: unit, ingredient: name, to: system)
+        guard start.value.isFinite else { return line }
+        if let upper {
+            let end = convert(amount: upper, unit: unit, ingredient: name, to: system)
+            guard end.value.isFinite else { return line }
+            // Unit choice can change at readability thresholds (e.g., 900 ml–1.1 l).
+            let text = start.unit == end.unit
+                ? amountText(start.value) + "–" + amountText(end.value) + " " + end.unit
+                : amountText(start.value) + " " + start.unit + "–" + amountText(end.value) + " " + end.unit
+            return append(name, to: text)
+        }
+        return append(name, to: amountText(start.value) + " " + start.unit)
+    }
+
     // MARK: - Readable formatting
     /// Imported numbers must never pass through Int(Double), which traps when a
     /// finite value exceeds Int.max. Formatting also avoids multiplication overflow.

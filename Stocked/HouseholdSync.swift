@@ -11,6 +11,7 @@
 // syncNow(), fetchActivity(), fetchMembers(), logActivity(), myDisplayName.
 
 import Foundation
+import CryptoKit
 import Observation
 import Security
 import os
@@ -115,11 +116,16 @@ final class HouseholdSync {
     // and review sheet update live. Populated only on the pull path (see applyHousehold), because
     // the push path has already reconciled through the server.
     private(set) var pendingConflicts: [HouseholdConflict] = []
-    // Set true only while applying a PULL (not a push response), so applyHousehold knows to
-    // divert clobbering overwrites of locally-edited entities into pendingConflicts.
-    // #1 changed-since: the newest household updatedAt we've applied, sent on each pull so the
-    // server can answer "unchanged" cheaply. Lets us poll fast for near-instant sync.
-    private var lastAppliedUpdatedAt: Double = 0
+    private struct HouseholdPullSnapshotCursor {
+        let epoch: UInt64
+        let code: String
+        let updatedAt: Double
+        let revision: Int
+    }
+
+    // A persisted queue checkpoint can survive an interrupted collection write or a push
+    // receipt. Only a snapshot merged in this process can let a later pull skip its body.
+    @ObservationIgnored private var pullSnapshotCursor: HouseholdPullSnapshotCursor?
 
     private func loadQueue() {
         pendingOps = LocalDatabase.shared.loadArray(PendingHouseholdOperation.self,
@@ -533,11 +539,42 @@ final class HouseholdSync {
 
     // MARK: - Public API (used by the household screens)
 
+    @ObservationIgnored private var creationInFlight = false
+    private static let pendingCreateAccount = "create.pending.v2"
+
+    private func pendingCreationIntent() -> HouseholdCreateIntent? {
+        let credential = householdCredential
+        guard !credential.isEmpty else { return nil }
+        let binding = HouseholdCreateIntent.deviceBinding(memberID: memberId, credential: credential)
+        let stored = HouseholdDeliveryKeychain.readResult(Self.pendingCreateAccount)
+        if stored.status == errSecSuccess {
+            guard let value = stored.value,
+                  let intent = try? JSONDecoder().decode(HouseholdCreateIntent.self, from: Data(value.utf8)),
+                  intent.isValid(for: binding) else { return nil }
+            return intent
+        }
+        guard stored.status == errSecItemNotFound else { return nil }
+        let intent = HouseholdCreateIntent.new(binding: binding)
+        guard let data = try? JSONEncoder().encode(intent),
+              let value = String(data: data, encoding: .utf8),
+              HouseholdDeliveryKeychain.write(value, account: Self.pendingCreateAccount) else { return nil }
+        return intent
+    }
+
     /// Create a new household on the Worker. Returns true on success; joinCode is then set.
     @discardableResult
     func createHousehold() async -> Bool {
         guard joinCode == nil else {
             fail("Leave your current household before creating another one. Your local kitchen stays on this device.")
+            return false
+        }
+        guard !creationInFlight else { return false }
+        creationInFlight = true
+        defer { creationInFlight = false }
+        lastError = nil
+        let intent = BuildConfig.stockedHouseholdMobileV2 ? pendingCreationIntent() : nil
+        if BuildConfig.stockedHouseholdMobileV2 && intent == nil {
+            fail("Couldn't securely recover this setup. Unlock your device and try again.")
             return false
         }
         scopeEpoch &+= 1
@@ -549,12 +586,16 @@ final class HouseholdSync {
         // real name with a placeholder.
         let current = myDisplayName.trimmingCharacters(in: .whitespaces)
         if current.isEmpty || current == "You" { myDisplayName = resolvedName() }
-        let body: [String: Any] = [
+        var body: [String: Any] = [
             "ownerName": myDisplayName, "memberId": memberId,
             "deliveryOwner": true,
             "syncProtocolVersion": 2,
             "capabilities": HouseholdPermission.allCases.map(\.rawValue),
         ]
+        if let intent {
+            body["createRequestId"] = intent.id.uuidString.lowercased()
+            body["createOwnerCapability"] = intent.capability
+        }
         let response = await post("/household/create", body)
         guard scopeEpoch == epoch else { return false }
         guard let resp = response else {
@@ -565,11 +606,19 @@ final class HouseholdSync {
             fail("The server didn't return a household code.")
             return false
         }
-        joinCode = code
-        state = .owner
-        if let capability = resp["ownerCapability"] as? String {
+        if let intent {
+            guard code.count == 16, Self.normalize(code) == code,
+                  let household = resp["household"] as? [String: Any],
+                  household["ownerId"] as? String == memberId,
+                  HouseholdDeliveryKeychain.write(intent.capability, account: "owner.\(code)") else {
+                fail("Couldn't securely finish household setup. Try again to resume it.")
+                return false
+            }
+        } else if let capability = resp["ownerCapability"] as? String {
             HouseholdDeliveryService.shared.rememberOwnerCapability(capability, code: code)
         }
+        joinCode = code
+        state = .owner
         applyAccessSnapshot(.owner)
         persistCurrentAccess()
         persist()
@@ -675,22 +724,28 @@ final class HouseholdSync {
     /// Pull the latest household snapshot and merge it in, without pushing. Cheap; used by the
     /// auto-sync poller and on foreground so changes made elsewhere appear on their own.
     func pullNow(into store: GuestDataStore) async {
-        guard let code = joinCode, state == .owner || state == .member else { return }
+        guard store.hasCompletedInitialHydration,
+              let code = joinCode, state == .owner || state == .member else { return }
         let epoch = scopeEpoch
-        // #1 changed-since: send the last updatedAt we applied; the server returns a tiny
-        // "unchanged" reply when nothing is new, so frequent polling stays cheap.
+        let cursor = pullSnapshotCursor.flatMap {
+            $0.epoch == epoch && $0.code == code ? $0 : nil
+        }
         // The route marker is transient. Persisting the whole operation queue plus status on every
         // poll cost two disk writes per pull; markPullSucceeded/failure paths persist once.
         syncStatus.activeRoute = .workerPull
         let pullBody: [String: Any] = [
-            "code": code, "since": lastAppliedUpdatedAt,
-            "sinceRevision": syncStatus.checkpoint.serverRevision,
+            "code": code, "since": cursor?.updatedAt ?? 0.0,
+            "sinceRevision": cursor?.revision ?? 0,
             "memberId": memberId, "memberName": myDisplayName,
             "syncProtocolVersion": 2,
             "checkpoint": checkpointDict(syncStatus.checkpoint),
         ]
         let response = await post("/household/pull", pullBody)
         guard isCurrentScope(epoch, code: code) else { return }
+        guard store.hasCompletedInitialHydration else {
+            syncStatus.activeRoute = nil
+            return
+        }
         guard let resp = response else {
             syncStatus.lastError = lastPostFailure?.localizedDescription ?? "Household pull failed."
             syncStatus.consecutiveFailureCount += 1
@@ -713,7 +768,22 @@ final class HouseholdSync {
         }
         _ = await applyHousehold(hh, into: store, detectConflicts: true)
         guard isCurrentScope(epoch, code: code) else { return }
-        if let u = hh["updatedAt"] as? Double { lastAppliedUpdatedAt = u }
+        let raw = (resp["checkpoint"] as? [String: Any]) ?? (hh["checkpoint"] as? [String: Any])
+        let revision = (raw?["serverRevision"] as? NSNumber)?.intValue
+            ?? (resp["revision"] as? NSNumber)?.intValue
+            ?? (hh["revision"] as? NSNumber)?.intValue
+            ?? 0
+        let updatedAt = (hh["updatedAt"] as? Double) ?? 0
+        if let latest = pullSnapshotCursor, latest.epoch == epoch, latest.code == code {
+            // Multiple requests can overlap. Never regress the conditional cursor if an
+            // older response completes later (recipe indexing can suspend the merge).
+            pullSnapshotCursor = HouseholdPullSnapshotCursor(
+                epoch: epoch, code: code, updatedAt: max(latest.updatedAt, updatedAt),
+                revision: max(latest.revision, revision))
+        } else {
+            pullSnapshotCursor = HouseholdPullSnapshotCursor(
+                epoch: epoch, code: code, updatedAt: updatedAt, revision: revision)
+        }
         advanceCheckpoint(response: resp, household: hh)
         markPullSucceeded(route: .workerPull)
     }
@@ -985,7 +1055,6 @@ final class HouseholdSync {
         markQueueCompleted(operationIDs: completedIDs, route: .workerPush, receipt: receipt)
         let counts = await applyHousehold(hh, into: store)
         guard isCurrentScope(epoch, code: code) else { return }
-        if let updated = hh["updatedAt"] as? Double { lastAppliedUpdatedAt = updated }
         advanceCheckpoint(response: resp, household: hh)
         markPullSucceeded(route: .workerPush)
         syncStage = .done(invAdded: counts.inv, groAdded: counts.gro)
@@ -995,6 +1064,7 @@ final class HouseholdSync {
     /// Leave the household (members) or tear it down (owner if last member).
     func leaveHousehold() {
         guard let code = joinCode else { resetLocal(); return }
+        HouseholdDeliveryKeychain.remove(Self.pendingCreateAccount)
         let name = myDisplayName
         let mid = memberId
         Task {
@@ -1043,7 +1113,7 @@ final class HouseholdSync {
         pendingOps.removeAll()
         pendingConflicts.removeAll()
         syncStatus = HouseholdSyncStatus()
-        lastAppliedUpdatedAt = 0
+        pullSnapshotCursor = nil
         nextRetryAllowedAt = .distantPast
         backoffIsServerImposed = false
         if persistReset { persistQueue() }
@@ -1056,7 +1126,7 @@ final class HouseholdSync {
         pendingOps.removeAll()
         pendingConflicts.removeAll()
         syncStatus = HouseholdSyncStatus()
-        lastAppliedUpdatedAt = 0
+        pullSnapshotCursor = nil
     }
 
     // MARK: - Activity + members (for the feed and member screens)
@@ -1302,14 +1372,16 @@ final class HouseholdSync {
             return nil
         }
         guard !Task.isCancelled else { lastPostFailure = .cancelled; return nil }
-        guard let url = URL(string: BuildConfig.receiptWorkerURL + path) else {
+        let v2 = BuildConfig.stockedHouseholdMobileV2
+        guard let route = HouseholdHTTPRoute.resolve(path, useMobileV2: v2),
+              let url = URL(string: BuildConfig.receiptWorkerURL + route) else {
             lastPostFailure = .notConfigured("Household sync")
             return nil
         }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        BuildConfig.authorizeWorkerRequest(&request)
+        if !v2 { BuildConfig.authorizeWorkerRequest(&request) }
         guard authorizeHouseholdRequest(&request) else { return nil }
         request.timeoutInterval = 12
         let boxedBody = HouseholdJSONBox(value: body)
@@ -1326,10 +1398,15 @@ final class HouseholdSync {
         for attempt in 0...repairDelays.count {
           do {
             try Task.checkCancellation()
-            let (data, response) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await HouseholdPostHTTP.session.data(for: request)
             try Task.checkCancellation()
             guard let http = response as? HTTPURLResponse else {
                 lastPostFailure = .malformedResponse("Household sync returned no HTTP response.")
+                return nil
+            }
+            if (300..<400).contains(http.statusCode) {
+                guard scopeEpoch == epoch else { return nil }
+                lastPostFailure = .httpStatus(http.statusCode, "Household sync refused a redirect. Local changes remain queued.")
                 return nil
             }
             let responseBox = await Task.detached(priority: .utility) { () -> HouseholdJSONBox? in
@@ -1511,7 +1588,9 @@ final class HouseholdSync {
     private func inventoryDict(_ item: LocalInventoryItem) -> [String: Any] {
         var value: [String: Any] = [
             "id": item.id.uuidString, "name": item.name, "quantity": item.quantity,
-            "zone": item.zone, "level": item.effectiveLevel, "brand": item.brand ?? "",
+            // Expiration remains local. Do not turn its display adjustment into a shared
+            // fill-level edit that will be applied again on a device retaining expiration.
+            "zone": item.zone, "level": item.level, "brand": item.brand ?? "",
             "updatedAt": item.updatedAt, "lastWriterID": item.lastWriterID,
         ]
         value.merge(revisionMetadata(entityID: item.id, entityType: .inventoryItem)) { _, new in new }
@@ -1673,7 +1752,12 @@ final class HouseholdSync {
         let epoch = scopeEpoch
         let appliedCode = joinCode
         var recipesToMirror: [UserRecipe]?
-        if let members = members(from: hh) { refreshMyAccessRole(from: members); rememberMembers(members) }
+        let mergeRoster = members(from: hh)
+        if let mergeRoster { refreshMyAccessRole(from: mergeRoster); rememberMembers(mergeRoster) }
+        func writerName(_ id: String) -> String {
+            HouseholdConflictSummary.writerName(id: id, localID: memberId,
+                                                currentRoster: mergeRoster?.map { ($0.id, $0.name) } ?? [])
+        }
         if let raw = hh["activity"] as? [[String: Any]] {
             cachedActivity = raw.compactMap { parseActivity($0) }
             cachedActivityAt = Date()
@@ -1719,11 +1803,16 @@ final class HouseholdSync {
             for r in remote {
                 if let local = byID[r.id] {
                     if lockedIDs.contains(r.id) && r.updatedAt != local.updatedAt {
-                        recordGroceryConflict(mine: local, theirs: r)   // divert, keep local for now
+                        recordGroceryConflict(mine: local, theirs: r,
+                                              roster: mergeRoster?.map { ($0.id, $0.name) } ?? [])
                     } else if HouseholdMergePolicy.remoteWins(remoteUpdatedAt: r.updatedAt, remoteWriterID: r.lastWriterID, localUpdatedAt: local.updatedAt, localWriterID: local.lastWriterID) {
-                        // G7 — audit a silent LWW overwrite (self-guards when names match).
-                        SyncConflictLog.shared.record(entityType: "Grocery", entityName: local.name,
-                                                      replaced: local.name, winning: r.name, writer: r.lastWriterID)
+                        // Capture quantity, size and check-off, not just the item name.
+                        if local.updatedAt > 0 {
+                            SyncConflictLog.shared.record(entityType: "Grocery", entityName: local.name,
+                                replaced: HouseholdConflictSummary.grocery(local),
+                                winning: HouseholdConflictSummary.grocery(r),
+                                writer: writerName(r.lastWriterID))
+                        }
                         byID[r.id] = r   // newer wins
                     }
                 } else if !groTombstones.contains(r.id.uuidString) {
@@ -1737,7 +1826,17 @@ final class HouseholdSync {
                 } else { byID[id] = nil }
             }
             let merged = Array(byID.values)
-            if merged != store.groceryItems { store.groceryItems = merged }
+            if merged != store.groceryItems {
+                // Opt-in generic notice, derived from this confirmed merge (never from a push payload).
+                let digestRow: (LocalGroceryItem) -> HouseholdActivityDigest.Row = {
+                    var h = Hasher(); h.combine($0.name); h.combine($0.isChecked); h.combine($0.quantity); h.combine($0.sizeText)
+                    return .init(id: $0.id, writerID: $0.lastWriterID, signature: h.finalize())
+                }
+                let changes = HouseholdActivityDigest.othersChanges(before: store.groceryItems.map(digestRow),
+                                                                   after: merged.map(digestRow), me: memberId)
+                store.groceryItems = merged
+                HouseholdActivityNotices.shared.confirmedGroceryPull(changes: changes)
+            }
         }
 
         // Inventory: last-write-wins by updatedAt, honoring tombstones. Adds, edits (quantity,
@@ -1756,18 +1855,17 @@ final class HouseholdSync {
                     if lockedIDs.contains(r.id) && r.updatedAt != local.updatedAt {
                         recordInventoryConflict(mine: local, theirs: r)
                     } else if HouseholdMergePolicy.remoteWins(remoteUpdatedAt: r.updatedAt, remoteWriterID: r.lastWriterID, localUpdatedAt: local.updatedAt, localWriterID: local.lastWriterID) {
-                        // #19 — the remote wins and the local value is about to be discarded.
-                        // The outcome is unchanged (last-write-wins), but a real local edit no
-                        // longer disappears without a trace the user can find.
-                        if local.updatedAt > 0, local != r {
+                        let merged = local.applyingHouseholdFields(from: r)
+                        // Compare the value actually applied, not a wire stub missing local fields.
+                        if local.updatedAt > 0, local != merged {
                             SyncConflictLog.shared.record(
                                 entityType: "Inventory",
                                 entityName: local.name,
                                 replaced: HouseholdSync.describe(local),
-                                winning: HouseholdSync.describe(r),
-                                writer: r.addedBy ?? "")
+                                winning: HouseholdSync.describe(merged),
+                                writer: writerName(r.lastWriterID))
                         }
-                        byID[r.id] = r
+                        byID[r.id] = merged
                     }
                 } else if !invTombstones.contains(r.id.uuidString) {
                     byID[r.id] = r; invAdded += 1
@@ -1938,6 +2036,10 @@ final class HouseholdSync {
     nonisolated static func describe(_ item: LocalInventoryItem) -> String {
         var parts = ["\(item.quantity)× \(item.name)"]
         parts.append(item.zone)
+        if item.level.isFinite {
+            let level = min(1, max(0, item.level))
+            parts.append("\(Int((level * 100).rounded()))% left")
+        }
         if let exp = item.expirationDate {
             parts.append("exp \(exp.formatted(date: .abbreviated, time: .omitted))")
         }
@@ -1961,7 +2063,8 @@ final class HouseholdSync {
         guard let m = try? JSONEncoder().encode(mine) else { return }
         addConflict(HouseholdConflict(id: mine.id, entityType: .groceryItem,
             mineTitle: mine.name, theirsTitle: "Removed by someone",
-            mineDetail: "Qty \(mine.quantity)", theirsDetail: "Deleted from the household",
+            mineDetail: HouseholdConflictSummary.groceryReviewDetail(mine, localID: memberId, currentRoster: []),
+            theirsDetail: "Deleted from the household",
             mineJSON: m, theirsJSON: Data(), isRemoteDeletion: true))
     }
     private func recordInventoryConflict(mine: LocalInventoryItem, theirs: LocalInventoryItem) {
@@ -1974,14 +2077,15 @@ final class HouseholdSync {
             theirsDetail: "Qty \(theirs.quantity) in \(theirs.zone)",
             mineJSON: m, theirsJSON: t))
     }
-    private func recordGroceryConflict(mine: LocalGroceryItem, theirs: LocalGroceryItem) {
+    private func recordGroceryConflict(mine: LocalGroceryItem, theirs: LocalGroceryItem,
+                                       roster: [(id: String, name: String)]) {
         let enc = JSONEncoder()
         guard let m = try? enc.encode(mine), let t = try? enc.encode(theirs) else { return }
         addConflict(HouseholdConflict(
             id: mine.id, entityType: .groceryItem,
             mineTitle: mine.name, theirsTitle: theirs.name,
-            mineDetail: "Qty \(mine.quantity)\(mine.isChecked ? ", checked" : "")",
-            theirsDetail: "Qty \(theirs.quantity)\(theirs.isChecked ? ", checked" : "")",
+            mineDetail: HouseholdConflictSummary.groceryReviewDetail(mine, localID: memberId, currentRoster: roster),
+            theirsDetail: HouseholdConflictSummary.groceryReviewDetail(theirs, localID: memberId, currentRoster: roster),
             mineJSON: m, theirsJSON: t))
     }
     private func recordUserRecipeConflict(mine: UserRecipe, theirs: UserRecipe) {
@@ -2098,6 +2202,30 @@ nonisolated enum HouseholdInviteLink {
     }
 }
 
+// MARK: - Explicit grocery conflict presentation
+nonisolated extension HouseholdConflictSummary {
+    static func groceryReviewDetail(_ item: LocalGroceryItem, localID: String,
+                                    currentRoster: [(id: String, name: String)],
+                                    now: Date = Date()) -> String {
+        var details = [grocery(item)]
+        let writer = writerName(id: item.lastWriterID, localID: localID, currentRoster: currentRoster)
+        if !writer.isEmpty { details.append("Edited by \(writer)") }
+        if let date = groceryReviewTimestamp(item.updatedAt, now: now) {
+            details.append(date.formatted(date: .abbreviated, time: .shortened))
+        }
+        return details.joined(separator: " · ")
+    }
+
+    static func groceryReviewTimestamp(_ milliseconds: Double, now: Date) -> Date? {
+        // Legacy rows use zero; seconds accidentally supplied as milliseconds would
+        // otherwise appear in 1970. Never replace missing or bad evidence with now.
+        let earliestMilliseconds: Double = 946_684_800_000 // 2000-01-01 UTC, before Stocked existed
+        guard milliseconds.isFinite, milliseconds >= earliestMilliseconds else { return nil }
+        let date = Date(timeIntervalSince1970: milliseconds / 1000)
+        return date <= now ? date : nil
+    }
+}
+
 // MARK: - #11 Household member presence
 // The worker records a lastSeen timestamp per member whenever their device polls
 // (/household/pull with memberId). This fetches that map for the members screen.
@@ -2116,5 +2244,63 @@ extension HouseholdSync {
             out[name] = max(0, (now - ts) / 1000)
         }
         return out
+    }
+}
+
+/// Requests carry the device membership credential and a household snapshot.
+/// The server's canonical POST routes do not redirect, even on the same origin.
+nonisolated private final class HouseholdPostHTTP: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    static let session = URLSession(configuration: .default, delegate: HouseholdPostHTTP(), delegateQueue: nil)
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
+// Only ordinary household actions are eligible for the device-authenticated mobile route.
+// Delivery administration, realtime upgrades and non-household routes are separate.
+nonisolated enum HouseholdHTTPRoute {
+    private static let actions: Set<String> = [
+        "create", "join", "pull", "push", "leave", "invite", "regenerate",
+        "presence", "setname", "setrole"
+    ]
+
+    static func resolve(_ path: String, useMobileV2: Bool) -> String? {
+        let prefix = "/household/"
+        guard path.hasPrefix(prefix) else { return nil }
+        let action = String(path.dropFirst(prefix.count))
+        guard actions.contains(action) else { return nil }
+        return useMobileV2 ? "/_unified/mobile/stocked/household/v2/" + action : path
+    }
+}
+
+// Kept in this device's Keychain before the first request; no raw membership key is
+// serialized here. Retain until an explicit leave so a response lost before local
+// membership persistence can be recovered without allocating a second household.
+nonisolated struct HouseholdCreateIntent: Codable {
+    let id: UUID
+    let binding: String
+    let capability: String
+
+    static func deviceBinding(memberID: String, credential: String) -> String {
+        SHA256.hash(data: Data((memberID + "|" + credential).utf8))
+            .map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func new(binding: String) -> Self {
+        var random = SystemRandomNumberGenerator()
+        let bytes = Data((0..<32).map { _ in UInt8.random(in: .min ... .max, using: &random) })
+        let secret = bytes.base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+        return Self(id: UUID(), binding: binding, capability: secret)
+    }
+
+    func isValid(for expected: String) -> Bool {
+        let alphabet = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")
+        return binding == expected && capability.count == 43
+            && capability.unicodeScalars.allSatisfy { alphabet.contains($0) }
     }
 }

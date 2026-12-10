@@ -42,6 +42,63 @@ final class ReceiptProcessingServiceTests: XCTestCase {
         XCTAssertEqual(consolidated.first?.1, 3)
     }
 
+    func testReceiptReviewPreservesVariantsAndUncertainRows() {
+        let regular = row()
+        var differentBrand = row(brand: "Other")
+        differentBrand.quantity = 2
+        let differentPack = row(size: 16)
+        let unknown = row(brand: nil, size: nil)
+        let consolidated = ReceiptLineReviewPolicy.consolidate(
+            [regular, differentBrand, differentPack, row(), unknown, unknown]
+        )
+        XCTAssertEqual(consolidated.map(\.quantity), [2, 2, 1, 1, 1])
+        XCTAssertEqual(consolidated[1].brand, "Other")
+        XCTAssertEqual(consolidated[2].sizeAmount, 16)
+    }
+
+    func testReceiptReviewDoesNotDropPricesOrCollapseDifferentRawLabels() {
+        var priced = row()
+        priced.totalPrice = 3.99
+        var otherPrice = row()
+        otherPrice.totalPrice = 2.99
+        let flavored = row(raw: "VAN YOG 8OZ")
+        let consolidated = ReceiptLineReviewPolicy.consolidate([priced, otherPrice, priced, row(), flavored])
+        XCTAssertEqual(consolidated.count, 5)
+        XCTAssertEqual(consolidated.compactMap(\.totalPrice), [3.99, 2.99, 3.99])
+    }
+
+    func testAnotherReceiptPageKeepsKnownAndUnknownPurchases() {
+        let first = row()
+        let sameLabelOnNewPage = row()
+        let differentBrand = row(brand: "Other")
+        XCTAssertEqual(
+            ReceiptLineReviewPolicy.appendPage(reviewed: [first], parsed: [sameLabelOnNewPage, differentBrand]).map(\.id),
+            [first.id, sameLabelOnNewPage.id, differentBrand.id]
+        )
+    }
+
+    func testReceiptRetryProtectsReviewedAndDeletedEvidenceButKeepsNewVariants() {
+        var reviewed = row()
+        reviewed.resolved = "Corrected yogurt"
+        reviewed.quantity = 4
+        let deleted = row(raw: "DELETED ROW")
+        let new = row(raw: "RECOVERED YOG 8OZ")
+        let newVariant = row(raw: "RECOVERED YOG 8OZ", brand: "Other")
+        let retry = ReceiptLineReviewPolicy.mergeRetry(
+            reviewed: [reviewed], recovered: [row(brand: "AI Guess"), deleted, new, newVariant],
+            excluding: [ReceiptLineReviewPolicy.retryEvidence(deleted)]
+        )
+        XCTAssertEqual(retry.map(\.id), [reviewed.id, new.id, newVariant.id])
+        XCTAssertEqual(retry[0].resolved, "Corrected yogurt")
+        XCTAssertEqual(retry[0].quantity, 4)
+    }
+
+    private func row(raw: String = "YOG 8OZ", brand: String? = "Example",
+                     size: Double? = 8) -> ReceiptLineItem {
+        ReceiptLineItem(rawText: raw, resolved: "Yogurt", isFood: true,
+                        brand: brand, sizeAmount: size, sizeUnit: size == nil ? nil : "oz")
+    }
+
     func testStoreAwarePrivateLabelDetection() throws {
         let item = try XCTUnwrap(ReceiptProcessingService.normalize(
             raw: "KIRKLAND SIGNATURE GREEK YOGURT 48 OZ 11.99",

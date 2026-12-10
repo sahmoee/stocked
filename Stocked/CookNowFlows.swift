@@ -65,7 +65,6 @@ struct BuildAroundFoodView: View {
                     accent: Color.stockedGold
                 )
                 .padding(.horizontal, CookStyle.screenHPad)
-
             }
         }
     }
@@ -195,13 +194,12 @@ struct RecipeResultsView: View {
                     }
                     .padding(.horizontal, CookStyle.screenHPad)
                 }
-
             }
         }
         .navigationDestination(isPresented: $goRecipe) {
             if let r = openRecipe { UserRecipeDetailView(recipe: r) }
         }
-        .sheet(isPresented: $showAIGenerator) {
+        .stockedSheet(isPresented: $showAIGenerator) {
             AIRecipeGeneratorSheet().environment(session)
         }
     }

@@ -41,7 +41,7 @@ nonisolated struct AIRecipe: Codable, Sendable {
 nonisolated enum RecipeImportAI {
 
     /// Whether the Worker is configured (shares the receipt Worker endpoint).
-    nonisolated static var isAvailable: Bool { StockedWorkerClient.isConfigured }
+    nonisolated static var isAvailable: Bool { StockedAIPrivacy.allows(.kitchen) && StockedWorkerClient.isConfigured }
 
     /// Compose a raw-text blob from already-parsed form fields, for when we don't have
     /// the original page text but still want the model to clean up / re-split.
@@ -63,31 +63,60 @@ nonisolated enum RecipeImportAI {
 
     /// Send recipe text to the Worker and decode a structured recipe. Returns nil on any
     /// failure so the caller can fall back to its on-device parse.
-    static func structure(rawText: String, sourceURL: String? = nil) async -> AIRecipe? {
-        let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.count >= 12 else { return nil }
+    static func structure(rawText: String) async -> AIRecipe? {
+        await productionSession.structure(rawText: rawText)
+    }
 
-        // #7/#9 — cached structuring is free, instant, and works offline. Try the
-        // source-URL key first (survives small text shifts like ads/timestamps), then a
-        // hash of the exact text.
-        let textKey = cacheKey(for: trimmed)
-        let urlKey  = sourceURL.flatMap(urlCacheKey)
-        if let urlKey, let hit = loadCached(urlKey) { return hit }
-        if let hit = loadCached(textKey) { return hit }
+    private static let productionSession = StructuringSession(suiteName: nil) { text in
+        guard StockedAIPrivacy.allows(.kitchen), StockedWorkerClient.isConfigured else { return nil }
+        return await callWorker(text: text)
+    }
 
-        guard StockedWorkerClient.isConfigured else { return nil }
+    /// Each session owns one provider and one cache domain. Separate injected
+    /// contexts cannot accidentally join production work merely by matching text.
+    actor StructuringSession {
+        private let defaults: UserDefaults?
+        private let hosted: @Sendable (String) async -> AIRecipe?
+        private var requests: [String: Task<AIRecipe?, Never>] = [:]
 
-        // One retry (#4): a small model occasionally emits not-quite-JSON; a second pass
-        // usually lands it before we fall back to the on-device parser.
-        for attempt in 0..<2 {
-            if let recipe = await callWorker(text: trimmed) {
-                saveCached(textKey, recipe)
-                if let urlKey { saveCached(urlKey, recipe) }
-                return recipe
+        init(suiteName: String?, hosted: @escaping @Sendable (String) async -> AIRecipe?) {
+            if let suiteName {
+                defaults = UserDefaults(suiteName: suiteName)
+            } else {
+                defaults = .standard
             }
-            if attempt == 1 { return nil }
+            self.hosted = hosted
         }
-        return nil
+
+        func structure(rawText: String) async -> AIRecipe? {
+            let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let defaults, trimmed.count >= 12, !Task.isCancelled else { return nil }
+
+            // A recipe can change quantities or directions without changing the URL.
+            let key = RecipeImportAI.cacheKey(for: trimmed)
+            if let hit = RecipeImportAI.loadCached(key, defaults: defaults) { return hit }
+
+            let request: Task<AIRecipe?, Never>
+            if let pending = requests[key] {
+                request = pending
+            } else {
+                // The session owns the bounded request. A viewer leaving the
+                // screen does not cancel a request another viewer is awaiting.
+                request = Task { await fetch(trimmed, key: key) }
+                requests[key] = request
+            }
+            let result = await request.value
+            return Task.isCancelled ? nil : result
+        }
+
+        private func fetch(_ text: String, key: String) async -> AIRecipe? {
+            defer { requests[key] = nil }
+            // The Worker already handles schema repair; don't retry paid work
+            // here or cache a failed/malformed result.
+            guard let recipe = await hosted(text), recipe.isUsable else { return nil }
+            if let defaults { RecipeImportAI.saveCached(key, recipe, defaults: defaults) }
+            return recipe
+        }
     }
 
     private static func callWorker(text: String) async -> AIRecipe? {
@@ -107,34 +136,34 @@ nonisolated enum RecipeImportAI {
         return parsed
     }
 
-    // MARK: - Result cache (text-hash + source-URL keys, with TTL) — #7/#9
+    // MARK: - Result cache (content and route version, bounded TTL)
     private static let cacheIndexKey = DefaultsKey.recipeImportCacheIndex
     private static let cacheCap = 80
     private static let cacheTTL: TimeInterval = 60 * 60 * 24 * 30   // 30 days
 
     nonisolated private struct Cached: Codable, Sendable { let recipe: AIRecipe; let savedAt: Date }
 
-    private static func cacheKey(for rawText: String) -> String { DefaultsKey.recipeImportCacheTextPrefix + sha(rawText) }
-    private static func urlCacheKey(_ url: String) -> String? {
-        let u = url.trimmingCharacters(in: .whitespacesAndNewlines)
-        return u.isEmpty ? nil : DefaultsKey.recipeImportCacheURLPrefix + sha(u)
+    static func cacheKey(for rawText: String) -> String {
+        let route = StockedWorkerRoute.recipeImport
+        let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        return DefaultsKey.recipeImportCacheTextPrefix + "s\(route.schemaVersion).r\(route.cacheRevision)."
+            + sha(trimmed)
     }
     private static func sha(_ s: String) -> String {
         let digest = SHA256.hash(data: Data(s.utf8))
         return String(digest.map { String(format: "%02x", $0) }.joined().prefix(40))
     }
 
-    private static func loadCached(_ key: String) -> AIRecipe? {
-        guard let data = UserDefaults.standard.data(forKey: key),
+    private static func loadCached(_ key: String, defaults: UserDefaults) -> AIRecipe? {
+        guard let data = defaults.data(forKey: key),
               let entry = try? JSONDecoder().decode(Cached.self, from: data) else { return nil }
         guard Date().timeIntervalSince(entry.savedAt) < cacheTTL else {
-            UserDefaults.standard.removeObject(forKey: key); return nil
+            defaults.removeObject(forKey: key); return nil
         }
         return entry.recipe
     }
 
-    private static func saveCached(_ key: String, _ recipe: AIRecipe) {
-        let ud = UserDefaults.standard
+    private static func saveCached(_ key: String, _ recipe: AIRecipe, defaults ud: UserDefaults) {
         guard let data = try? JSONEncoder().encode(Cached(recipe: recipe, savedAt: Date())) else { return }
         ud.set(data, forKey: key)
         var index = ud.stringArray(forKey: cacheIndexKey) ?? []
@@ -199,7 +228,6 @@ nonisolated enum RecipeImportAI {
         try? AIResponseDecoder.jsonObject(from: text)
     }
 }
-
 
 // MARK: - Persistent AI ingredient repairs
 

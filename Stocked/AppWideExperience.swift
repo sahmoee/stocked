@@ -138,15 +138,24 @@ final class AppUndoJournal {
     }
     private(set) var entries: [Entry] = []
 
-    func record(_ title: String, undo: @escaping () -> Void) {
-        entries.insert(Entry(title: title, undo: undo), at: 0)
+    @discardableResult
+    func record(_ title: String, undo: @escaping () -> Void) -> UUID {
+        let entry = Entry(title: title, undo: undo)
+        entries.insert(entry, at: 0)
         entries = Array(entries.prefix(20))
+        return entry.id
+    }
+
+    @discardableResult
+    func undo(id: UUID) -> Bool {
+        guard let index = entries.firstIndex(where: { $0.id == id }) else { return false }
+        entries.remove(at: index).undo()
+        return true
     }
 
     func undoLatest() {
-        guard !entries.isEmpty else { return }
-        let entry = entries.removeFirst()
-        entry.undo()
+        guard let id = entries.first?.id else { return }
+        undo(id: id)
     }
 }
 
@@ -421,7 +430,7 @@ struct AppExperienceCenterView: View {
         .navigationTitle("App Experience")
         .navigationBarTitleDisplayMode(.inline)
         .qaScreen("App Experience")
-        .sheet(item: $setupSheet) { milestone in
+        .stockedSheet(item: $setupSheet) { milestone in
             setupDestination(for: milestone)
                 .environment(session)
         }

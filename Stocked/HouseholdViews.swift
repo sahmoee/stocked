@@ -113,6 +113,19 @@ struct HouseholdHomeView: View {
     }
 }
 
+private struct HHActionError: View {
+    let message: String
+
+    var body: some View {
+        Label(message, systemImage: "exclamationmark.circle")
+            .scaledFont(13)
+            .foregroundStyle(Color.stockedErrorInk)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 8)
+            .accessibilityIdentifier("household.invite.error")
+    }
+}
+
 // MARK: - 2. Create Household (success + invite code)
 
 struct HouseholdCreateView: View {
@@ -120,6 +133,8 @@ struct HouseholdCreateView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var household = HouseholdSync.shared
     @State private var creating = false
+    @State private var makingLink = false
+    @State private var actionError: String?
     @State private var shareItems: [Any?] = []
     @State private var showShare = false
 
@@ -138,7 +153,14 @@ struct HouseholdCreateView: View {
                         .scaledFont(13).foregroundStyle(session.themeSecondaryText)
                         .multilineTextAlignment(.center).padding(.horizontal, 16)
                     Button {
-                        Task { creating = true; _ = await household.createHousehold(); creating = false }
+                        guard !creating else { return }
+                        creating = true
+                        actionError = nil
+                        Task {
+                            defer { creating = false }
+                            let success = await household.createHousehold()
+                            if !success { actionError = household.lastError ?? "Couldn’t create your household. Try again." }
+                        }
                     } label: {
                         Text(creating ? "Creating…" : "Create Household").hhPrimaryButton()
                     }
@@ -148,6 +170,7 @@ struct HouseholdCreateView: View {
             } else {
                 successContent
             }
+            if let actionError { HHActionError(message: actionError) }
         }
     }
 
@@ -159,13 +182,13 @@ struct HouseholdCreateView: View {
             Text("Household created!")
                 .scaledFont(20, weight: .bold, design: .serif)
                 .foregroundStyle(session.themeTextColor)
-            Text("Invite others to join by sharing this code.")
+            Text("Share an invite link to let someone join.")
                 .scaledFont(13).foregroundStyle(session.themeSecondaryText)
                 .multilineTextAlignment(.center).padding(.top, 4).padding(.bottom, 22)
 
             // Invite code card
             VStack(spacing: 12) {
-                Text("Your Invite Code")
+                Text("Household Code")
                     .scaledFont(11, weight: .medium)
                     .foregroundStyle(session.themeSecondaryText)
                 Text(household.joinCode ?? "—")
@@ -175,19 +198,27 @@ struct HouseholdCreateView: View {
                 Text("Each invite link works once and expires in 24 hours")
                     .scaledFont(11).foregroundStyle(session.themeSecondaryText)
                 Button {
+                    guard !makingLink else { return }
+                    makingLink = true
+                    actionError = nil
                     Task {
+                        defer { makingLink = false }
                         // Each share mints a single-use invite; the code alone can't join.
-                        guard let link = await household.makeInviteLink() else { return }
+                        guard let link = await household.makeInviteLink() else {
+                            actionError = household.lastError ?? "Couldn't create an invite link."
+                            return
+                        }
                         shareItems = ["Join my Stocked. kitchen: \(link)" as Any?]
                         showShare = true
                     }
                 } label: {
-                    Label("Share Invite Link", systemImage: "square.and.arrow.up")
+                    Label(makingLink ? "Creating Link…" : "Share Invite Link", systemImage: "square.and.arrow.up")
                         .scaledFont(15, weight: .semibold)
                         .foregroundStyle(Color.stockedWhite)
                         .frame(maxWidth: .infinity).padding(.vertical, 13)
                         .background(Color.stockedCharcoal, in: RoundedRectangle(cornerRadius: 12))
                 }
+                .disabled(makingLink)
                 .padding(.top, 4)
             }
             .padding(18)
@@ -199,7 +230,7 @@ struct HouseholdCreateView: View {
                 .foregroundStyle(Color.stockedErrorInk)
                 .padding(.bottom, 24)
         }
-        .sheet(isPresented: $showShare) { ShareSheet(items: shareItems) }
+        .stockedSheet(isPresented: $showShare) { ShareSheet(items: shareItems) }
     }
 }
 
@@ -651,6 +682,8 @@ struct HouseholdShareCodeView: View {
     @State private var shareItems: [Any?] = []
     @State private var showShare = false
     @State private var regenerating = false
+    @State private var makingLink = false
+    @State private var actionError: String?
 
     private var code: String { household.joinCode ?? "—" }
 
@@ -665,7 +698,7 @@ struct HouseholdShareCodeView: View {
                 .foregroundStyle(session.themeTextColor)
                 .frame(maxWidth: .infinity).padding(.vertical, 20)
                 .stockedPastelCard(radius: 12)
-            Text("Each invite link works once and expires in 24 hours").scaledFont(11).foregroundStyle(session.themeSecondaryText)
+            Text("The code alone doesn’t let someone join. Each invite link works once and expires in 24 hours.").scaledFont(11).foregroundStyle(session.themeSecondaryText)
                 .padding(.top, 6).padding(.bottom, 18)
 
             VStack(spacing: 0) {
@@ -681,17 +714,23 @@ struct HouseholdShareCodeView: View {
             .stockedPastelCard(radius: HHStyle.cardCorner)
             .padding(.bottom, 18)
 
+            if let actionError { HHActionError(message: actionError) }
+
             Button {
+                guard !regenerating, !makingLink else { return }
+                regenerating = true
+                actionError = nil
                 Task {
-                    regenerating = true
-                    _ = await household.regenerateCode()
-                    regenerating = false
+                    defer { regenerating = false }
+                    if !(await household.regenerateCode()) {
+                        actionError = household.lastError ?? "Couldn’t regenerate the code. Try again."
+                    }
                 }
             } label: {
                 Text(regenerating ? "Regenerating…" : "Regenerate Code")
                     .scaledFont(14, weight: .medium).foregroundStyle(Color.stockedErrorInk)
             }
-            .disabled(regenerating || household.state != .owner)
+            .disabled(regenerating || makingLink || household.state != .owner)
             .padding(.bottom, 24)
             if household.state != .owner {
                 Text("Only the household owner can regenerate the code.")
@@ -699,12 +738,19 @@ struct HouseholdShareCodeView: View {
                     .padding(.bottom, 12)
             }
         }
-        .sheet(isPresented: $showShare) { ShareSheet(items: shareItems) }
+        .stockedSheet(isPresented: $showShare) { ShareSheet(items: shareItems) }
     }
     private func shareOption(_ icon: String, _ title: String, _ color: Color) -> some View {
         Button {
+            guard !makingLink, !regenerating else { return }
+            makingLink = true
+            actionError = nil
             Task {
-                guard let link = await household.makeInviteLink() else { return }
+                defer { makingLink = false }
+                guard let link = await household.makeInviteLink() else {
+                    actionError = household.lastError ?? "Couldn't create an invite link."
+                    return
+                }
                 if title == "Copy Invite Link" {
                     UIPasteboard.general.string = link
                 } else {
@@ -720,6 +766,7 @@ struct HouseholdShareCodeView: View {
                 Spacer()
             }.padding(.vertical, 8)
         }.buttonStyle(.plain)
+            .disabled(makingLink || regenerating)
     }
 }
 
@@ -948,6 +995,7 @@ struct HouseholdConflictReviewView: View {
                     Text(title).scaledFont(11, weight: .medium).foregroundStyle(session.themeSecondaryText)
                     Text(name).scaledFont(15, weight: .semibold).foregroundStyle(session.themeTextColor)
                     Text(detail).scaledFont(12).foregroundStyle(session.themeSecondaryText)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
                 Text("Keep").scaledFont(13, weight: .semibold).foregroundStyle(Color.stockedWhite)
@@ -1040,7 +1088,7 @@ struct HouseholdPendingInvitesView: View {
                             }
                             Spacer()
                             Text(inv.isExpired ? "Expired" : "Pending").scaledFont(12, weight: .medium)
-                                .foregroundStyle(inv.isExpired ? Color.stockedError : Color.stockedAccentInk)
+                                .foregroundStyle(inv.isExpired ? Color.stockedErrorInk : Color.stockedAccentInk)
                         }.padding(.vertical, 10)
                         if inv.id != invites.last?.id { Divider() }
                     }

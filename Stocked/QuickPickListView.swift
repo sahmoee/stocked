@@ -48,7 +48,6 @@ struct QuickPickListView: View {
         }
     }
 
-
     var body: some View {
         StockedShell(showBack: true, titleText: pick) {
             VStack(alignment: .leading, spacing: 12) {

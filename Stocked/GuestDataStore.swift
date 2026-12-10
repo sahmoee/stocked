@@ -104,6 +104,8 @@ class GuestDataStore {
     // only the exact tombstones captured by a confirmed push are removed.
     var pendingInvTombstones: Set<String> = []
     var pendingGroTombstones: Set<String> = []
+    /// Rows created by the last confirmed plan → grocery preview (exact-ID guarded Undo). Not persisted.
+    @ObservationIgnored var lastPlanGroceryUndo: PlanGroceryUndoToken?
     var pendingUserRecipeTombstones: Set<String> = []
     var pendingGenRecipeTombstones: Set<String> = []
     var pendingMealTombstones: Set<String> = []
@@ -1265,7 +1267,11 @@ class GuestDataStore {
         if merged.sizeUnit == nil { merged.sizeUnit = incoming.sizeUnit }
         if ["", "item", "items", "unit", "units", "package"].contains(merged.containerType.lowercased()),
            !incoming.containerType.isEmpty { merged.containerType = incoming.containerType }
-        if merged.brand == nil { merged.brand = incoming.brand }
+        let manualBrand = InventoryFormPolicy.manualBrandSourceID
+        let keepsManualBrand = existing.fieldProvenance?["brand"]?.sourceID == manualBrand
+        let takesIncomingManualBrand = !keepsManualBrand && incoming.fieldProvenance?["brand"]?.sourceID == manualBrand
+        let takesBrand = !keepsManualBrand && (merged.brand == nil || takesIncomingManualBrand)
+        if takesBrand { merged.brand = incoming.brand }
         if let value = incoming.price { merged.price = value }
         if let value = incoming.purchaseDate { merged.purchaseDate = max(merged.purchaseDate ?? .distantPast, value) }
         if let value = incoming.storePurchasedAt { merged.storePurchasedAt = value }
@@ -1281,6 +1287,7 @@ class GuestDataStore {
             var provenance = merged.fieldProvenance ?? [:]
             for (field, candidate) in incomingProvenance {
                 if field == "expiry" { continue } // expiry provenance follows the chosen date below
+                if field == "brand", !takesBrand { continue }
                 if let current = provenance[field],
                    current.badge.confidence > candidate.badge.confidence,
                    current.observedAt >= candidate.observedAt { continue }
@@ -1550,6 +1557,7 @@ class GuestDataStore {
         // The Siri queue must apply to hydrated data; otherwise the loaded inventory
         // would replace these additions a moment later.
         guard hasCompletedInitialHydration else { drainAfterHydration = true; return }
+        drainPendingGroceryAdds()
         let ud = UserDefaults.standard
         // Adds first, then depletions — "add milk, used the old milk" resolves sanely.
         if let adds = ud.stringArray(forKey: Self.pendingAddKey), !adds.isEmpty {

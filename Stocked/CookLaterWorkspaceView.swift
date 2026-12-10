@@ -51,14 +51,12 @@ nonisolated struct CookLaterContext: Identifiable, Sendable, Equatable {
   }
 
   nonisolated static func direct(day: Int = 0, source: CookLaterEntrySource = .cook)
-    -> CookLaterContext
-  {
+    -> CookLaterContext {
     CookLaterContext(source: source, suggestedDay: day)
   }
 
   nonisolated static func inventory(name: String, day: Int = 0, servings: Int = 2)
-    -> CookLaterContext
-  {
+    -> CookLaterContext {
     CookLaterContext(
       source: .inventory,
       title: name,
@@ -208,8 +206,7 @@ nonisolated enum CookLaterPlanningEngine {
   }
 
   static func prepTasks(meals: [PlannedMeal], inventory: [LocalInventoryItem])
-    -> [CookLaterPrepTask]
-  {
+    -> [CookLaterPrepTask] {
     var tasks: [CookLaterPrepTask] = []
     for meal in meals where !meal.isCooked && !meal.isBuilding && (0..<7).contains(meal.dayIndex) {
       let freezerMatches = inventory.filter { item in

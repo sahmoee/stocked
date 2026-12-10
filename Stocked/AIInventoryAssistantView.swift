@@ -2,8 +2,8 @@
 //
 // Lets the user change their inventory in plain language: "I used the rest of the broccoli",
 // "set the milk to half", "I bought 3 cans of beans", or "clear all my inventory". The request is
-// sent to the Worker (the existing intent path), which proposes changes; the user reviews and
-// confirms them in the shared ReconcileSheet before anything is applied. Nothing is changed
+// handled locally first, with the existing authorized Worker path only when the user opts in;
+// the user reviews and confirms changes in the shared ReconcileSheet before anything is applied. Nothing is changed
 // without confirmation, and clearing all is restorable via the toast the reconcile flow shows.
 
 import SwiftUI
@@ -45,6 +45,7 @@ struct AIInventoryAssistantView: View {
                 header
                 ScrollView {
                     VStack(alignment: .leading, spacing: 20) {
+                        scanSection
                         field
                         if let err = parser.lastError {
                             Text(err).scaledFont(13).foregroundStyle(Color.stockedWarningInk)
@@ -55,17 +56,14 @@ struct AIInventoryAssistantView: View {
                         }
                         examplesBlock
                         askButton
-                        scanSection   // #FB4 — whole-inventory AI scan
-                        if !InventoryIntentParser.isAvailable {
-                            Text("This needs an internet connection and the recipe service set up.")
-                                .scaledFont(12).foregroundStyle(session.themeTextColor.opacity(0.7))
-                        }
+                        Text("Inventory changes and scans stay on this device.")
+                            .scaledFont(12).foregroundStyle(session.themeTextColor.opacity(0.7))
                     }
                     .padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 40)
                 }
             }
         }
-        .sheet(item: $reviewPayload) { payload in
+        .stockedSheet(item: $reviewPayload) { payload in
             ReconcileSheet(
                 title: "Review Changes",
                 subtitle: "Confirm what should change in your inventory. Nothing is applied until you tap Apply.",
@@ -74,7 +72,7 @@ struct AIInventoryAssistantView: View {
                 onApply: { _ in close() }
             ).environment(session)
         }
-        .sheet(item: $scanPayload) { payload in
+        .stockedSheet(item: $scanPayload) { payload in
             AIInventoryScanView(updates: payload.updates).environment(session)
         }
     }
@@ -83,7 +81,7 @@ struct AIInventoryAssistantView: View {
     // locations, nutrition estimates, and expiry estimates, all reviewed before applying.
     private var scanSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Or scan everything")
+            Text("Scan your inventory")
                 .scaledFont(12.5, weight: .semibold).foregroundStyle(session.themeTextColor.opacity(0.7))
             Button {
                 Task { await runScan() }
@@ -102,7 +100,9 @@ struct AIInventoryAssistantView: View {
                         Text(scanner.isScanning ? "Scanning your inventory…" : "AI Inventory Scan")
                             .scaledFont(15, weight: .semibold)
                             .foregroundStyle(session.themeTextColor)
-                        Text("Reviews every item and suggests cleaned-up names, the right storage spot, missing nutrition, and expiry estimates. You approve each change.")
+                        Text(AppleOnDeviceAI.isAvailable
+                             ? "Suggests clearer item names, better storage, and missing nutrition or expiry estimates. You choose what to apply."
+                             : "Checks storage and estimates missing dates on this device. Name and nutrition suggestions need Apple Intelligence.")
                             .scaledFont(12)
                             .foregroundStyle(session.themeTextColor.opacity(0.7))
                             .fixedSize(horizontal: false, vertical: true)
@@ -117,7 +117,8 @@ struct AIInventoryAssistantView: View {
                 .background(RoundedRectangle(cornerRadius: 12).fill(fieldBg))
             }
             .buttonStyle(.plain)
-            .disabled(scanner.isScanning || !AIInventoryScanner.isAvailable)
+            .disabled(scanner.isScanning)
+            .accessibilityIdentifier("stocked.inventory.scanForSuggestions")
 
             if let err = scanner.lastError {
                 Text(err).scaledFont(12.5).foregroundStyle(Color.stockedWarningInk)
@@ -144,7 +145,7 @@ struct AIInventoryAssistantView: View {
                 Text("Inventory Assistant")
                     .font(.stockedSerif(24, weight: .bold))
                     .foregroundStyle(session.themeTextColor)
-                Text("Tell me what changed, in plain words.")
+                Text("Scan for suggestions or tell me what changed.")
                     .scaledFont(12.5).foregroundStyle(session.themeTextColor.opacity(0.7))
             }
             Spacer()
@@ -217,7 +218,7 @@ struct AIInventoryAssistantView: View {
     }
 
     private var canAsk: Bool {
-        request.trimmingCharacters(in: .whitespacesAndNewlines).count >= 3 && InventoryIntentParser.isAvailable
+        request.trimmingCharacters(in: .whitespacesAndNewlines).count >= 3
     }
 
     private func ask() async {

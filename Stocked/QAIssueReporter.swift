@@ -1025,7 +1025,7 @@ struct QATicketDetailView: View {
                         }
                     }
                 }
-                .sheet(isPresented: $editing) {
+                .stockedSheet(isPresented: $editing) {
                     QATicketEditSheet(ticketID: t.id)
                 }
                 .photosPicker(isPresented: $showingPhotos,

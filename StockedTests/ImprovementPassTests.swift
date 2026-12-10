@@ -17,12 +17,14 @@ final class ReleaseConsistencyTests: XCTestCase {
                        "New changelog versions go at the top of StockedChangelog.versions")
     }
 
-    @MainActor func testChangeCountMatchesLatestEntries() {
-        guard let latest = StockedChangelog.versions.first(where: \.isLatest) else {
-            return XCTFail("No latest changelog version")
+    @MainActor func testLatestNotesMatchTheBuiltAppVersion() {
+        guard let latest = StockedChangelog.releaseVersions.first else {
+            return XCTFail("No latest release notes")
         }
-        XCTAssertEqual(BuildConfig.changeCount, latest.entries.count,
-                       "BuildConfig.changeCount must equal the latest changelog version's entry count")
+        XCTAssertEqual(BuildConfig.version, latest.version)
+        XCTAssertGreaterThan(BuildConfig.buildNumber, 450)
+        XCTAssertFalse(latest.entries.isEmpty)
+        XCTAssertTrue(latest.entries.allSatisfy { !$0.title.isEmpty && !$0.detail.isEmpty })
     }
 
     /// Early history reused some version numbers across separate builds (4.21 is both Build 41

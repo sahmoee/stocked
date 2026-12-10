@@ -14,7 +14,7 @@ struct CooklangRecipeConnectionView: View {
                 }
                 .navigationTitle("Cooklang community").navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
-                .sheet(item: $draft) { value in PortableRecipeFilesView(incomingDraft: value, privateImportsOnly: true).environment(session) }
+                .stockedSheet(item: $draft) { value in PortableRecipeFilesView(incomingDraft: value, privateImportsOnly: true).environment(session) }
         }
     }
 }

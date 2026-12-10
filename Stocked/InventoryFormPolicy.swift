@@ -3,6 +3,13 @@ import Foundation
 /// Pure draft rules shared by the native inventory forms and native regression checks.
 /// These repair presentation values only; opening an editor never writes to the store.
 nonisolated enum InventoryFormPolicy {
+    static let manualBrandSourceID = "manual-brand"
+
+    static func normalizedBrand(_ input: String?) -> String? {
+        guard let clean = input?.trimmingCharacters(in: .whitespacesAndNewlines), !clean.isEmpty else { return nil }
+        return clean
+    }
+
     static func normalizedName(_ value: String) -> String {
         value.trimmingCharacters(in: .whitespacesAndNewlines)
     }
@@ -27,6 +34,14 @@ nonisolated enum InventoryFormPolicy {
 
     static func editableFillLevel(_ value: Double) -> Double {
         value.isFinite ? min(1, max(0, value)) : 0
+    }
+
+    /// Adopt a new saved amount for an untouched field, preserving the draft if
+    /// the user already changed it. Update the base along with the draft so Save
+    /// never accidentally replays a prior quick action.
+    static func rebasingUntouchedDraft<Value: Equatable>(live: Value, initial: Value, draft: Value)
+        -> (initial: Value, draft: Value) {
+        draft == initial ? (live, live) : (initial, draft)
     }
 
     /// Fields the user did not touch retain newer household values received while the sheet was open.

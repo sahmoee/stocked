@@ -211,7 +211,7 @@ struct EventPlannerView: View {
         .navigationTitle("Events")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .topBarTrailing) { Button { showNew = true } label: { Image(systemName: "plus").accessibilityLabel("Add") } } }
-        .sheet(isPresented: $showNew) { NewEventSheet() }
+        .stockedSheet(isPresented: $showNew) { NewEventSheet() }
     }
 }
 
@@ -338,7 +338,7 @@ struct EventDetailView: View {
         .stockedScreen()
         .navigationTitle(event.name)
         .navigationBarTitleDisplayMode(.inline)
-        .sheet(isPresented: $showAddDish) {
+        .stockedSheet(isPresented: $showAddDish) {
             AddEventDishSheet(recipes: session.guestStore.userRecipes) { dish in var e = event; e.dishes.append(dish); store.update(e) }
         }
     }

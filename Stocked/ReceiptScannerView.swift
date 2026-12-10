@@ -3,6 +3,7 @@
 import SwiftUI
 import VisionKit
 import Vision
+import ImageIO
 import PhotosUI
 import Combine
 
@@ -18,6 +19,8 @@ nonisolated struct ReceiptLineItem: Identifiable, Sendable {
     var quantity: Int     = 1        // parsed from "2LB", "3CT", "4 PACK"
     var confidence: Int   = 100      // 0–100 based on ReceiptDatabase scanCount
     var brand:    String? = nil      // store brand kept separate from the food name
+    var sizeAmount: Double? = nil
+    var sizeUnit: String? = nil
     var unitPrice: Double? = nil     // #1 price per unit, from the receipt
     var totalPrice: Double? = nil    // #1 line total, from the receipt
 
@@ -28,6 +31,71 @@ nonisolated struct ReceiptLineItem: Identifiable, Sendable {
     /// Which grouped-review section this line belongs in. Non-food lines the parser kept for
     /// transparency are .ignored; everything else follows its badge (Confident / Needs review).
     var reviewGroup: ReviewGroup { isFood ? badge.reviewGroup : .ignored }
+}
+
+/// Receipt lines describe purchases, not just catalog names. Prefer keeping
+/// uncertain or priced lines visible over silently combining them.
+nonisolated enum ReceiptLineReviewPolicy {
+    private struct UnpricedVariant: Hashable {
+        let raw: String
+        let name: String
+        let brand: String
+        let size: Double
+        let unit: String
+
+        init?(_ line: ReceiptLineItem) {
+            let raw = line.rawText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let name = line.resolved.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let brand = line.brand?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+            let unit = line.sizeUnit?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+            guard !raw.isEmpty, !name.isEmpty, !brand.isEmpty, !unit.isEmpty,
+                  let size = line.sizeAmount, size.isFinite, size > 0,
+                  line.unitPrice == nil, line.totalPrice == nil else { return nil }
+            self.raw = raw
+            self.name = name
+            self.brand = brand
+            self.size = size
+            self.unit = unit
+        }
+    }
+
+    static func consolidate(_ items: [ReceiptLineItem]) -> [ReceiptLineItem] {
+        var positions: [UnpricedVariant: Int] = [:]
+        var results: [ReceiptLineItem] = []
+        for item in items {
+            if let key = UnpricedVariant(item) {
+                if let position = positions[key] {
+                    let (quantity, overflow) = max(1, results[position].quantity)
+                        .addingReportingOverflow(max(1, item.quantity))
+                    results[position].quantity = overflow ? Int.max : quantity
+                    continue
+                }
+                positions[key] = results.count
+            }
+            results.append(item)
+        }
+        return results
+    }
+
+    static func retryEvidence(_ line: ReceiptLineItem) -> String {
+        let raw = FoodNameMatcher.normalized(line.rawText)
+        return raw.isEmpty ? FoodNameMatcher.normalized(line.resolved) : raw
+    }
+
+    static func mergeRetry(reviewed: [ReceiptLineItem], recovered: [ReceiptLineItem],
+                           excluding: Set<String>) -> [ReceiptLineItem] {
+        let priorEvidence = Set(reviewed.map(retryEvidence)).union(excluding)
+        return reviewed + recovered.filter {
+            let key = retryEvidence($0)
+            return !key.isEmpty && !priorEvidence.contains(key)
+        }
+    }
+
+    static func appendPage(reviewed: [ReceiptLineItem], parsed: [ReceiptLineItem]) -> [ReceiptLineItem] {
+        // A new page may show a separate purchase with exactly the same label.
+        // Never assume an overlap based solely on OCR or enrichment fields.
+        reviewed + parsed
+    }
 }
 
 // MARK: - Receipt Archive Entry
@@ -53,22 +121,30 @@ nonisolated enum ScanState: Equatable, Sendable {
 struct ReceiptScannerView: View {
     @Environment(AppSession.self) var session
     @Environment(\.dismiss) var dismiss
+    @Environment(\.stockedMotion) private var motion
     // When presented via MainTabView's custom overlaySheet (not a real .sheet), the
     // SwiftUI @Environment(\.dismiss) is a no-op. overlaySheet injects \.stockedDismiss,
     // so prefer that and fall back to the system dismiss when shown as a real sheet
     // (e.g. from InventoryView). This is why the header X did nothing in the overlay.
     @Environment(\.stockedDismiss) var stockedDismiss
     private func closeScanner() {
+        stopReceiptWork()
         if let stockedDismiss { stockedDismiss() } else { dismiss() }
     }
 
+    @State private var receiptParseTask: Task<Void, Never>?
+    @State private var receiptPhotoTask: Task<Void, Never>?
+    @State private var receiptScanID = UUID()
     @State private var phase:        Phase  = .instructions
     @State private var capturedText  = ""
     @State private var lineItems:    [ReceiptLineItem] = []
+    @State private var receiptRetryExclusions: Set<String> = []
     @State private var scanState:    ScanState = .idle   // #18: unified state
     @State private var isProcessing  = false             // kept for existing call-site compat
     @State private var errorMsg      = ""
     @State private var addedCount    = 0
+    @State private var refreshedCount = 0
+    @State private var receiptSuccessPulse = false
     @State private var detectedStore = ""
 
     // Multi-receipt session
@@ -111,11 +187,14 @@ struct ReceiptScannerView: View {
                 if scannerAvailable {
                     if #available(iOS 16.0, *) {
                         LiveTextScannerPanel(onCapture: { text in
+                            guard phase == .scanning else { return }
+                            if !isAddingAnotherPage { receiptRetryExclusions.removeAll() }
                             capturedText = text
                             detectedStore = detectStoreName(from: text)
                             parseReceiptWithAI(text)
                             phase = .review
                         }, onCaptureImage: { image in
+                            guard phase == .scanning else { return }
                             parseReceipt(image: image)
                         })
                         .ignoresSafeArea()
@@ -202,12 +281,12 @@ struct ReceiptScannerView: View {
                 }
             }
         }
-        .sheet(isPresented: $showArchive) {
+        .stockedSheet(isPresented: $showArchive) {
             ReceiptArchiveSheet(entries: archive).environment(session)
         }
         // RL-007 — flagged-duplicate review before the import commits. item-driven so it
         // can't collide with the archive sheet (only one context exists at a time).
-        .sheet(item: $dupReview) { context in
+        .stockedSheet(item: $dupReview) { context in
             PurchaseDedupReviewView(context: context,
                                     onCommit: { resolutions in
                                         dupReview = nil
@@ -219,14 +298,22 @@ struct ReceiptScannerView: View {
         .photosPicker(isPresented: $showPhotoPicker, selection: $photoPickerItems, maxSelectionCount: 1, matching: .images)
         .onChange(of: photoPickerItems) { _, items in
             guard let item = items.first else { return }
-            Task {
-                if let data = try? await item.loadTransferable(type: Data.self),
-                   let ui = UIImage(data: data) {
-                    await MainActor.run { parseReceipt(image: ui) }
+            // Reset selection so a user can retry the same image.
+            photoPickerItems = []
+            let scanID = beginReceiptImage()
+            receiptPhotoTask = Task { @MainActor in
+                let data = try? await item.loadTransferable(type: Data.self)
+                guard !Task.isCancelled, receiptScanID == scanID else { return }
+                guard let data, let image = UIImage(data: data) else {
+                    isProcessing = false
+                    errorMsg = "Couldn’t open this image. Try choosing it again."
+                    return
                 }
+                runOCROnImage(image, scanID: scanID)
             }
         }
         .task { await loadArchive() }
+        .onDisappear { stopReceiptWork() }
         .qaScreen("Receipt Scanner")
     }
 
@@ -254,11 +341,16 @@ struct ReceiptScannerView: View {
             VStack(alignment: .leading, spacing: 14) {
                 tipRow(icon: "lightbulb.fill",        text: "Hold phone flat above the receipt")
                 tipRow(icon: "sun.max.fill",           text: "Use good lighting — avoid shadows")
-                tipRow(icon: "checkmark.circle.fill",  text: "AI identifies food items automatically")
+                tipRow(icon: "checkmark.circle.fill",  text: "Review food items before adding them")
                 tipRow(icon: "photo.on.rectangle",     text: "Or import a screenshot of an e-receipt")
             }
             .padding(.horizontal, 20)
 
+
+            Text("Receipt photos and text are read on this device.")
+                .scaledFont(12).foregroundStyle(session.themeSecondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 20)
 
             VStack(spacing: 12) {
                 if scannerAvailable {
@@ -304,7 +396,6 @@ struct ReceiptScannerView: View {
                 }
                 .padding(.horizontal, 20)
             }
-
         }
         .padding(.top, 8).padding(.bottom, 20)
         }
@@ -320,7 +411,7 @@ struct ReceiptScannerView: View {
                     Text("Identifying food items…")
                         .scaledFont(16, design: .serif)
                         .foregroundStyle(session.themeTextColor)
-                    Text("Claude is reading your receipt")
+                    Text("Preparing items for your review")
                         .scaledFont(13)
                         .foregroundStyle(session.themeTextColor.opacity(0.7))
                     Spacer()
@@ -334,7 +425,9 @@ struct ReceiptScannerView: View {
                     Text("No food items found")
                         .scaledFont(18, design: .serif)
                         .foregroundStyle(session.themeTextColor)
-                    Text("Try scanning again with better lighting")
+                    Text(errorMsg.isEmpty ? "Try scanning again with better lighting" : errorMsg)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 24)
                         .scaledFont(13)
                         .foregroundStyle(session.themeTextColor.opacity(0.7))
                     Button { phase = .instructions } label: {
@@ -362,7 +455,11 @@ struct ReceiptScannerView: View {
                             Spacer(minLength: 8)
                             Button {
                                 errorMsg = ""
-                                if !capturedText.isEmpty { parseReceiptWithAI(capturedText) }
+                                if capturedText.isEmpty {
+                                    phase = .instructions
+                                } else {
+                                    parseReceiptWithAI(capturedText, preservingReviewedRows: true)
+                                }
                             } label: {
                                 Text("Retry")
                                     .scaledFont(12, weight: .bold)
@@ -412,6 +509,7 @@ struct ReceiptScannerView: View {
                                 HapticManager.select()
                             }
                             Button(role: .destructive) {
+                                receiptRetryExclusions.formUnion(lineItems.filter { !$0.isChecked }.map(ReceiptLineReviewPolicy.retryEvidence))
                                 withAnimation { lineItems.removeAll { !$0.isChecked } }
                                 HapticManager.warning()
                             } label: { Text("Remove unchecked items") }
@@ -436,14 +534,14 @@ struct ReceiptScannerView: View {
                     ScrollView(showsIndicators: false) {
                         VStack(spacing: 14) {
                             // Grouped review: Confident / Needs review / Ignored, so the user's
-                            // eye goes to what actually needs checking. Groups line-item indices
+                            // eye goes to what actually needs checking. Groups line items
                             // by their ReviewGroup (shared vocabulary used across every AI-review
                             // screen), then renders each section.
                             ForEach(reviewSections, id: \.group) { section in
                                 VStack(alignment: .leading, spacing: 8) {
-                                    reviewSectionHeader(section.group, count: section.indices.count)
-                                    ForEach(section.indices, id: \.self) { i in
-                                        reviewRow(index: i)
+                                    reviewSectionHeader(section.group, count: section.items.count)
+                                    ForEach(section.items) { item in
+                                        reviewRow(item: item)
                                     }
                                 }
                             }
@@ -521,15 +619,13 @@ struct ReceiptScannerView: View {
         .clipShape(RoundedRectangle(cornerRadius: StockedUI.cornerRadiusMd))
     }
 
-    /// Line-item indices grouped into the three ReviewGroup buckets (Confident / Needs review /
-    /// Ignored), each internally sorted lowest-confidence-first, and only non-empty groups, in
-    /// display order. Drives the grouped review list.
-    private var reviewSections: [(group: ReviewGroup, indices: [Int])] {
-        let byGroup = Dictionary(grouping: lineItems.indices) { lineItems[$0].reviewGroup }
-        return byGroup
+    /// Nonempty groups in review order; lowest-confidence items first.
+    /// The rows retain item IDs instead of inheriting each other's local state on removal.
+    private var reviewSections: [(group: ReviewGroup, items: [ReceiptLineItem])] {
+        Dictionary(grouping: lineItems, by: \.reviewGroup)
             .sorted { $0.key < $1.key }
             .map { (group: $0.key,
-                    indices: $0.value.sorted { lineItems[$0].confidence < lineItems[$1].confidence }) }
+                    items: $0.value.sorted { $0.confidence < $1.confidence }) }
     }
 
     /// Header for a grouped-review section (Confident / Needs review / Ignored).
@@ -553,12 +649,15 @@ struct ReceiptScannerView: View {
         .padding(.top, 4)
     }
 
-    func reviewRow(index: Int) -> some View {
-        let item = lineItems[index]
-        return ReviewRowView(
+    func reviewRow(item: ReceiptLineItem) -> some View {
+        ReviewRowView(
             item: item,
-            onToggle: { lineItems[index].isChecked.toggle() },
+            onToggle: {
+                guard let index = lineItems.firstIndex(where: { $0.id == item.id }) else { return }
+                lineItems[index].isChecked.toggle()
+            },
             onCorrect: { corrected in
+                guard let index = lineItems.firstIndex(where: { $0.id == item.id }) else { return }
                 ReceiptAbbreviationDatabase.shared.recordCorrection(raw: item.rawText, corrected: corrected)
                 // #13 — the store is recorded alongside the correction so two chains that use the
                 // same abbreviation for different products stop overwriting each other.
@@ -571,12 +670,14 @@ struct ReceiptScannerView: View {
                 lineItems[index].resolved = corrected
             },
             onZoneChange: { newZone in
+                guard let index = lineItems.firstIndex(where: { $0.id == item.id }) else { return }
                 AICorrectionStore.shared.record(kind: .zone, original: item.rawText,
                                                 predicted: item.zone, final: newZone,
                                                 outcome: newZone == item.zone ? .accepted : .edited)
                 lineItems[index].zone = newZone
             },
             onQuantityChange: { newQty in
+                guard let index = lineItems.firstIndex(where: { $0.id == item.id }) else { return }
                 AICorrectionStore.shared.record(kind: .quantity, original: item.rawText,
                                                 predicted: String(item.quantity), final: String(max(1, newQty)),
                                                 outcome: newQty == item.quantity ? .accepted : .edited)
@@ -608,151 +709,98 @@ private struct ReviewRowView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 14) {
-                Button { onToggle() } label: {
-                    Image(systemName: item.isChecked ? "checkmark.circle.fill" : "circle")
-                        .scaledFont(22)
-                        .foregroundStyle(item.isChecked ? Color.stockedSuccessInk : Color.stockedCharcoal.opacity(0.7))
-                }.buttonStyle(.plain)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .top, spacing: 8) {
+                    Button(action: onToggle) {
+                        Image(systemName: item.isChecked ? "checkmark.circle.fill" : "circle")
+                            .scaledFont(22)
+                            .foregroundStyle(item.isChecked ? Color.stockedSuccessInk : session.themeSecondaryText)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Include \(item.resolved)")
+                    .accessibilityValue(item.isChecked ? "Included" : "Not included")
 
-                VStack(alignment: .leading, spacing: 2) {
-                    if editing {
-                        TextField("Correct name…", text: $editText, onCommit: {
-                            let trimmed = editText.trimmingCharacters(in: .whitespaces)
-                            if !trimmed.isEmpty {
-                                onCorrect(trimmed)
-                                // Prompt to save as abbreviation if token was unknown
-                                if wasUnknown {
-                                    lastCorrected = trimmed
-                                    withAnimation { showSaveAbbrev = true }
-                                }
-                            }
-                            editing = false
-                        })
-                        .scaledFont(15, weight: .semibold)
-                        .foregroundStyle(session.isDarkMode ? Color.stockedWhite : Color.stockedCharcoal)
-                        .textFieldStyle(.plain)
-                    } else {
-                        HStack(spacing: 6) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        if editing {
+                            TextField("Correct name…", text: $editText)
+                                .scaledFont(15, weight: .semibold)
+                                .foregroundStyle(session.themeTextColor)
+                                .textFieldStyle(.plain)
+                                .frame(minHeight: 44)
+                                .onSubmit(saveCorrection)
+                        } else {
                             Text(item.resolved)
                                 .scaledFont(15, weight: .semibold)
                                 .foregroundStyle(session.themeTextColor)
                                 .strikethrough(!item.isChecked)
-                            // Shared provenance badge (AI parsed / Needs review) — same
-                            // vocabulary the rest of the app uses, replacing the ad-hoc dot.
+                                .fixedSize(horizontal: false, vertical: true)
                             SourceBadgeView(badge: item.badge)
-                        }
-                        if item.rawText.uppercased() != item.resolved.uppercased() {
-                            Text("Was: \(item.rawText)")
-                                .scaledFont(10)
-                                .foregroundStyle(session.themeTextColor.opacity(0.7))
+                            if item.rawText.uppercased() != item.resolved.uppercased() {
+                                Text("Was: \(item.rawText)")
+                                    .scaledFont(10)
+                                    .foregroundStyle(session.themeSecondaryText)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
                         }
                     }
-                    HStack(spacing: 6) {
-                        Text(item.zone)
-                            .scaledFont(11)
-                            .foregroundStyle(session.themeSecondaryText)
-                        if let brand = item.brand, !brand.isEmpty {
-                            Text(brand)
-                                .scaledFont(10, weight: .medium)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+
+                    if !editing {
+                        Button {
+                            editText = item.resolved
+                            editing = true
+                        } label: {
+                            Image(systemName: "pencil.circle")
+                                .scaledFont(18)
                                 .foregroundStyle(session.themeSecondaryText)
-                                .padding(.horizontal, 6).padding(.vertical, 1)
-                                .background(session.themeTextColor.opacity(0.08))
-                                .clipShape(Capsule())
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
                         }
-                        if let price = item.totalPrice ?? item.unitPrice {
-                            Text(String(format: "$%.2f", price))
-                                .scaledFont(11, weight: .semibold)
-                                .foregroundStyle(session.themeSecondaryText)
-                        }
-
-                        // Inline quantity stepper — a misread count (e.g. "2LB" read as 1)
-                        // is fixed here without re-scanning.
-                        HStack(spacing: 0) {
-                            Button {
-                                onQuantityChange(max(1, item.quantity - 1))
-                                HapticManager.select()
-                            } label: {
-                                Image(systemName: "minus")
-                                    .scaledFont(10, weight: .bold)
-                                    .foregroundStyle(item.quantity > 1 ? session.themeTextColor : session.themeTextColor.opacity(0.7))
-                                    .frame(width: 22, height: 20)
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(item.quantity <= 1)
-
-                            Text("×\(item.quantity)")
-                                .scaledFont(11, weight: .bold)
-                                .foregroundStyle(session.themeSecondaryText)
-                                .frame(minWidth: 22)
-
-                            Button {
-                                onQuantityChange(item.quantity + 1)
-                                HapticManager.select()
-                            } label: {
-                                Image(systemName: "plus")
-                                    .scaledFont(10, weight: .bold)
-                                    .foregroundStyle(session.themeTextColor)
-                                    .frame(width: 22, height: 20)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                        .background(session.themeTextColor.opacity(0.06))
-                        .clipShape(Capsule())
-
-                        if item.confidence < 60 {
-                            Text("Uncertain — tap to correct")
-                                .scaledFont(10, weight: .semibold)
-                                .foregroundStyle(Color.stockedWarningInk)
-                        }
-                    }
-                }
-
-                Spacer()
-
-                // Correct button
-                if !editing {
-                    Button {
-                        editText = item.resolved
-                        editing = true
-                    } label: {
-                        Image(systemName: "pencil.circle")
-                            .scaledFont(18)
-                            .foregroundStyle(session.themeTextColor.opacity(0.7))
-                    }.buttonStyle(.plain)
-                } else {
-                    HStack(spacing: 8) {
-                        Button("Save") {
-                            let trimmed = editText.trimmingCharacters(in: .whitespaces)
-                            if !trimmed.isEmpty {
-                                onCorrect(trimmed)
-                                if wasUnknown {
-                                    lastCorrected = trimmed
-                                    withAnimation { showSaveAbbrev = true }
-                                }
-                            }
-                            editing = false
-                        }
-                        .scaledFont(13, weight: .bold).foregroundStyle(Color.stockedAccentInk)
                         .buttonStyle(.plain)
-                        Button("Cancel") { editing = false }
-                            .scaledFont(12).foregroundStyle(session.themeTextColor.opacity(0.7))
-                            .buttonStyle(.plain)
+                        .accessibilityLabel("Correct name for \(item.resolved)")
                     }
                 }
 
-                // Zone picker
-                Menu {
-                    ForEach(["Fridge","Freezer","Pantry","Staples"], id: \.self) { z in
-                        Button(z) { onZoneChange(z) }
+                if editing {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 12) { correctionActions }
+                        VStack(alignment: .leading, spacing: 8) { correctionActions }
                     }
-                } label: {
-                    Text(item.zone)
-                        .scaledFont(12, weight: .semibold)
-                        .foregroundStyle(Color.stockedAccentInk)
-                        .padding(.horizontal, 10).padding(.vertical, 5)
-                        .background(Color.stockedCharcoal.opacity(0.08))
-                        .clipShape(RoundedRectangle(cornerRadius: StockedUI.cornerRadiusSm))
+                }
+                if let brand = item.brand, !brand.isEmpty {
+                    Text(brand)
+                        .scaledFont(11)
+                        .foregroundStyle(session.themeSecondaryText)
+                }
+                if let size = item.sizeAmount, let unit = item.sizeUnit {
+                    Text("\(size.formatted()) \(unit)")
+                        .scaledFont(11)
+                        .foregroundStyle(session.themeSecondaryText)
+                }
+                if let price = item.totalPrice ?? item.unitPrice {
+                    Text(price, format: .currency(code: "USD"))
+                        .scaledFont(11, weight: .semibold)
+                        .foregroundStyle(session.themeSecondaryText)
+                }
+                if item.confidence < 60 {
+                    Text("Uncertain — review the item name")
+                        .scaledFont(11, weight: .semibold)
+                        .foregroundStyle(Color.stockedWarningInk)
+                }
+
+                // Allow fixed-size targets to wrap into their own rows rather than squeezing
+                // the item name and its controls on narrow devices or at large text sizes.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) {
+                        quantityControls
+                        zonePicker.fixedSize(horizontal: true, vertical: false)
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        quantityControls
+                        zonePicker
+                    }
                 }
             }
             .padding(14)
@@ -760,9 +808,6 @@ private struct ReviewRowView: View {
                         ? Color.stockedWhite.opacity(0.35)
                         : session.themeTextColor.opacity(0.04))
             .clipShape(RoundedRectangle(cornerRadius: StockedUI.cornerRadiusMd))
-            .contentShape(Rectangle())
-            .onTapGesture { if !editing { onToggle() } }
-            .accessibilityAddTraits(.isButton)
             .stockedAnimation(.selection, intent: .spatial, value: item.isChecked)
 
             // ── Auto-learn abbreviation prompt ──────────────────────
@@ -795,6 +840,97 @@ private struct ReviewRowView: View {
             }
         }
     }
+
+    @ViewBuilder
+    private var correctionActions: some View {
+        Button(action: saveCorrection) {
+            Text("Save")
+                .scaledFont(13, weight: .bold)
+                .foregroundStyle(Color.stockedAccentInk)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(editText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        Button {
+            editing = false
+        } label: {
+            Text("Cancel")
+                .scaledFont(12)
+                .foregroundStyle(session.themeSecondaryText)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func saveCorrection() {
+        let trimmed = editText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        onCorrect(trimmed)
+        if wasUnknown {
+            lastCorrected = trimmed
+            withAnimation { showSaveAbbrev = true }
+        }
+        editing = false
+    }
+
+    private var quantityControls: some View {
+        HStack(spacing: 0) {
+            quantityButton(symbol: "minus", label: "Decrease quantity") {
+                onQuantityChange(max(1, item.quantity - 1))
+            }
+            .disabled(item.quantity <= 1)
+
+            Text("×\(item.quantity)")
+                .scaledFont(11, weight: .bold)
+                .foregroundStyle(session.themeSecondaryText)
+                .frame(minWidth: 22)
+                .accessibilityLabel("Quantity \(item.quantity)")
+
+            quantityButton(symbol: "plus", label: "Increase quantity") {
+                guard item.quantity < Int.max else { return }
+                onQuantityChange(item.quantity + 1)
+            }
+            .disabled(item.quantity == Int.max)
+        }
+        .background(session.themeTextColor.opacity(0.06), in: Capsule())
+    }
+
+    private func quantityButton(symbol: String, label: LocalizedStringKey, action: @escaping () -> Void) -> some View {
+        Button {
+            action()
+            HapticManager.select()
+        } label: {
+            Image(systemName: symbol)
+                .scaledFont(13, weight: .bold)
+                .foregroundStyle(session.themeTextColor)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+
+    private var zonePicker: some View {
+        Menu {
+            ForEach(["Fridge", "Freezer", "Pantry", "Staples"], id: \.self) { zone in
+                Button(zone) { onZoneChange(zone) }
+            }
+        } label: {
+            Text(item.zone)
+                .scaledFont(12, weight: .semibold)
+                .foregroundStyle(Color.stockedAccentInk)
+                .padding(.horizontal, 10)
+                .frame(minWidth: 44, minHeight: 44)
+                .background(session.themeTextColor.opacity(0.06),
+                            in: RoundedRectangle(cornerRadius: StockedUI.cornerRadiusSm))
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel("Storage location")
+        .accessibilityValue(item.zone)
+    }
+
 }
 
 // MARK: - ReceiptScannerView extension continued
@@ -803,16 +939,30 @@ extension ReceiptScannerView {
     var doneView: some View {
         VStack(spacing: 20) {
             Spacer()
-            Image(systemName: "checkmark.circle.fill")
-                .scaledFont(60).foregroundStyle(Color.stockedSuccessInk)
-            Text("Added \(addedCount) items!")
+            let committed = addedCount > 0 || refreshedCount > 0
+            Image(systemName: committed ? "checkmark.circle.fill" : "doc.text")
+                .scaledFont(60).foregroundStyle(committed ? Color.stockedSuccessInk : session.themeSecondaryText)
+                .scaleEffect(receiptSuccessPulse ? 1.12 : 1)
+                .accessibilityHidden(true)
+                .task {
+                    guard committed, motion.permitsSpatialMotion else { return }
+                    await Task.yield()
+                    guard !Task.isCancelled else { return }
+                    motion.animate(.press, intent: .decorative) { receiptSuccessPulse = true }
+                    try? await Task.sleep(for: .milliseconds(180))
+                    guard !Task.isCancelled else { return }
+                    motion.animate(.selection, intent: .decorative) { receiptSuccessPulse = false }
+                }
+            Text(addedCount == 1 ? "Added 1 item" : addedCount > 0 ? "Added \(addedCount) items"
+                 : refreshedCount > 0 ? "Receipt details updated" : "No items added")
                 .scaledFont(24, weight: .bold, design: .serif)
                 .foregroundStyle(session.themeTextColor)
+                .accessibilityAddTraits(.isHeader)
             if sessionTotal > addedCount {
                 Text("\(sessionTotal) total across \(scanCount) receipts this session")
                     .scaledFont(13).foregroundStyle(session.themeSecondaryText)
             } else {
-                Text("Check your Inventory tab to see them.")
+                Text(committed ? "See the updates in Inventory." : "Your inventory hasn’t changed.")
                     .scaledFont(15).foregroundStyle(session.themeSecondaryText)
             }
 
@@ -822,6 +972,7 @@ extension ReceiptScannerView {
                 capturedText = ""
                 detectedStore = ""
                 isAddingAnotherPage = false
+                receiptSuccessPulse = false
                 phase = .scanning
             } label: {
                 HStack(spacing: 8) {
@@ -870,6 +1021,7 @@ extension ReceiptScannerView {
         let candidates = toAdd.map { item in
             PurchaseImportCandidate(id: item.id, name: item.resolved,
                                     quantity: max(1, item.quantity),
+                                    sizeAmount: item.sizeAmount, sizeUnit: item.sizeUnit,
                                     store: storeForImport, source: .receipt)
         }
         let flags = PurchaseDedupEngine.evaluate(candidates: candidates,
@@ -891,6 +1043,9 @@ extension ReceiptScannerView {
         let toAdd = lineItems.filter { $0.isChecked && resolutions[$0.id] != .skip }
         let rdb   = ReceiptDatabase.shared
         var added = 0
+        var additionsConfirmed = 0
+        var refreshed = 0
+        let store = session.guestStore
         // #20 — attribute who added (household member name, falling back to device).
         let who = session.householdMemberName
         let storeForImport = detectedStore.isEmpty ? session.preferredStore : detectedStore
@@ -898,12 +1053,14 @@ extension ReceiptScannerView {
 
         for item in toAdd where resolutions[item.id] == .merge {
             // Same physical purchase seen twice — refresh details on the existing row.
-            PurchaseImportMerge.refreshExisting(
-                in: session.guestStore, name: item.resolved,
+            if PurchaseImportMerge.refreshExisting(
+                in: store, name: item.resolved,
                 price: item.totalPrice ?? item.unitPrice,
                 storeName: detectedStore.isEmpty ? nil : detectedStore,
                 brand: item.brand, expiry: item.suggestedExpiry,
-                origin: .receipt)
+                origin: .receipt) {
+                refreshed += 1
+            }
         }
 
         for item in toAdd where resolutions[item.id] != .merge {
@@ -920,6 +1077,8 @@ extension ReceiptScannerView {
             )
             inv.expirationDate   = item.suggestedExpiry
             inv.brand            = item.brand                       // brand
+            inv.sizeAmount       = item.sizeAmount
+            inv.sizeUnit         = item.sizeUnit
             inv.price            = item.totalPrice ?? item.unitPrice // #1 price
             inv.purchaseDate     = detectedDate ?? Date()           // #5 date
             inv.storePurchasedAt = detectedStore.isEmpty ? nil : detectedStore // #5 store
@@ -959,8 +1118,16 @@ extension ReceiptScannerView {
             provenance[InventoryProposalField.storageCategory.rawValue] = reviewed
             if item.brand != nil { provenance[InventoryProposalField.brand.rawValue] = reviewed }
             inv.fieldProvenance = provenance
-            session.guestStore.addInventoryItem(inv)
+            let existing = store.inventoryItems.first { GuestDataStore.isSameItem($0, inv) }
+            store.addInventoryItem(inv)
             added += 1
+            // Keep the existing import and bookkeeping path intact. Only the
+            // confirmation UI uses this independent readback of the saved row.
+            if let index = store.inventoryIndex(of: existing?.id ?? inv.id),
+               store.inventoryItems[index].quantity != (existing?.quantity ?? 0)
+                   || existing?.level != store.inventoryItems[index].level {
+                additionsConfirmed += 1
+            }
 
             // RL-007 — remember this line so a later import of the same trip (grocery
             // check-off, re-scan) is recognized. The transaction key ties every line of
@@ -968,6 +1135,7 @@ extension ReceiptScannerView {
             importRecords.append(PurchaseImportRecord(
                 normalizedName: PurchaseDedupEngine.normalizedName(item.resolved),
                 displayName: item.resolved, quantity: max(1, item.quantity),
+                sizeAmount: item.sizeAmount, sizeUnit: item.sizeUnit,
                 store: storeForImport, source: .receipt,
                 transactionKey: pendingTransactionKey, importedAt: Date()))
             // RL-010 — teach the learned store map: this product comes from this store.
@@ -999,9 +1167,10 @@ extension ReceiptScannerView {
         rdb.learn(rawText: capturedText, items: learned)
 
         // Update session counters
-        addedCount   = added
-        sessionTotal += added
-        scanCount    += 1
+        addedCount = additionsConfirmed
+        refreshedCount = refreshed
+        sessionTotal += additionsConfirmed
+        scanCount += 1
 
         // #14/#19 — save items + total spend to the archive, and log prices to history.
         let savedNames = toAdd.map { $0.resolved }
@@ -1019,6 +1188,7 @@ extension ReceiptScannerView {
 
         // Save to archive
         saveToArchive(itemCount: added, items: savedNames, spend: spend)
+        if additionsConfirmed > 0 || refreshed > 0 { HapticManager.success() }
         phase = .done
     }
 
@@ -1062,26 +1232,67 @@ extension ReceiptScannerView {
     }
 
     // MARK: - OCR on photo (screenshot / e-receipt import)
-    func runOCROnImage(_ image: UIImage) {
-        guard let cgImage = image.cgImage else { return }
+    private func stopReceiptWork() {
+        receiptScanID = UUID()
+        receiptPhotoTask?.cancel()
+        receiptParseTask?.cancel()
+    }
+
+    private func beginReceiptImage() -> UUID {
+        stopReceiptWork()
         phase = .review
+        if !isAddingAnotherPage {
+            lineItems = []
+            receiptRetryExclusions.removeAll()
+        }
+        capturedText = ""
+        detectedStore = ""
+        errorMsg = ""
         isProcessing = true
-        // Another page of the same receipt keeps the items already reviewed.
-        if !isAddingAnotherPage { lineItems = [] }
+        return receiptScanID
+    }
+
+    private func runOCROnImage(_ image: UIImage, scanID: UUID) {
+        guard receiptScanID == scanID else { return }
+        guard let cgImage = image.cgImage else {
+            isProcessing = false
+            errorMsg = "Couldn’t open that receipt image."
+            return
+        }
+        let orientation: CGImagePropertyOrientation
+        switch image.imageOrientation {
+        case .up: orientation = .up
+        case .down: orientation = .down
+        case .left: orientation = .left
+        case .right: orientation = .right
+        case .upMirrored: orientation = .upMirrored
+        case .downMirrored: orientation = .downMirrored
+        case .leftMirrored: orientation = .leftMirrored
+        case .rightMirrored: orientation = .rightMirrored
+        @unknown default: orientation = .up
+        }
         DispatchQueue.global(qos: .userInitiated).async {
-            let request = VNRecognizeTextRequest { req, _ in
-                let strings = (req.results as? [VNRecognizedTextObservation])?
-                    .compactMap { $0.topCandidates(1).first?.string } ?? []
-                let combined = strings.joined(separator: "\n")
+            let request = VNRecognizeTextRequest()
+            request.recognitionLevel = .accurate
+            request.usesLanguageCorrection = true
+            do {
+                try VNImageRequestHandler(cgImage: cgImage, orientation: orientation).perform([request])
+                let combined = (request.results ?? [])
+                    .compactMap { $0.topCandidates(1).first?.string }
+                    .joined(separator: "\n")
                 Task { @MainActor in
+                    guard self.receiptScanID == scanID else { return }
                     self.capturedText = combined
                     self.detectedStore = self.detectStoreName(from: combined)
                     self.parseReceiptWithAI(combined)
                 }
+            } catch {
+                Task { @MainActor in
+                    guard self.receiptScanID == scanID else { return }
+                    self.isProcessing = false
+                    self.errorMsg = "Couldn’t read this photo. Try a clearer image."
+                }
             }
-            request.recognitionLevel = .accurate
-            request.usesLanguageCorrection = true
-            try? VNImageRequestHandler(cgImage: cgImage).perform([request])
         }
     }
 
@@ -1127,118 +1338,99 @@ extension ReceiptScannerView {
         TAX 0.00
         TOTAL 47.82
         """
+        if !isAddingAnotherPage { receiptRetryExclusions.removeAll() }
         capturedText = demo
-        parseReceiptWithAI(demo)
+        parseReceiptWithAI(demo, allowCloud: false)
         phase = .review
     }
 
-    // MARK: - AI Parsing
-    // MARK: - Receipt parsing (image-first, with fallbacks)
-    // 1) parseReceipt(image:)  → send PHOTO to Claude (best). 2) parseReceiptWithAI(text:)
-    // → OCR text to Claude (fallback). 3) fallbackParse(text:) → offline regex.
+    // MARK: - Receipt parsing
 
-    private func learnedCorrectionsPayload() -> [[String: String]] {
-        session.guestStore.ocrDictionary
-            .sorted { $0.useCount > $1.useCount }.prefix(40)
-            .map { ["raw": $0.rawText, "name": $0.resolved] }
-    }
-
-
-    /// PRIMARY — send the receipt photo to Claude via the Worker.
     func parseReceipt(image: UIImage) {
-        phase = .review; isProcessing = true; errorMsg = ""
-        if !isAddingAnotherPage { lineItems = [] }
-        guard ConnectivityMonitor.isOnlineFlag else { runOCROnImage(image); return }
-        guard let jpeg = Self.downscaledJPEG(image, maxDimension: 1600, quality: 0.7),
-              StockedWorkerClient.isConfigured else { runOCROnImage(image); return }
-        var payload: [String: Any] = ["imageBase64": jpeg.base64EncodedString(),
-                                      "imageMediaType": "image/jpeg"]
-        let storeHint = detectedStore.isEmpty ? session.preferredStore : detectedStore
-        if !storeHint.isEmpty { payload["storeName"] = storeHint }
-        let corrections = learnedCorrectionsPayload()
-        if !corrections.isEmpty { payload["corrections"] = corrections }
-        Task { @MainActor in
-            do {
-                // Image requests deliberately bypass persistent result caching.
-                let data = try await StockedWorkerClient.requestData(route: .receiptImage,
-                                                                     payload: payload,
-                                                                     timeout: 50,
-                                                                     cacheTTL: 0)
-                if let items = self.decodeItems(from: data), !items.isEmpty {
-                    self.applyParsed(items, from: data)
-                } else { self.runOCROnImage(image) }
-            } catch {
-                // Plain language instead of a raw URLError; the on-device scan still runs.
-                self.errorMsg = (error as? URLError) != nil
-                    ? "Couldn't reach smart reading (offline?) — here's a basic scan instead."
-                    : "Smart reading didn't work for this receipt — here's a basic scan instead."
-                self.runOCROnImage(image)
-            }
-        }
+        // Photos always stay on-device, even when receipt text sharing is enabled.
+        let scanID = beginReceiptImage()
+        runOCROnImage(image, scanID: scanID)
     }
 
-    /// FALLBACK — OCR text to Claude via the Worker.
-    private func parseReceiptWithAI(_ receiptText: String) {
+    private func parseReceiptWithAI(_ receiptText: String, allowCloud: Bool = true,
+                                    preservingReviewedRows: Bool = false) {
         isProcessing = true; errorMsg = ""
-        var payload: [String: Any] = ["receipt": receiptText]
+        receiptPhotoTask?.cancel()
+        receiptParseTask?.cancel()
+        let scanID = UUID()
+        receiptScanID = scanID
         let storeHint = detectedStore.isEmpty ? session.preferredStore : detectedStore
-        if !storeHint.isEmpty { payload["storeName"] = storeHint }
-        let corrections = learnedCorrectionsPayload()
-        if !corrections.isEmpty { payload["corrections"] = corrections }
-        guard StockedWorkerClient.isConfigured else {
-            isProcessing = false; setParsed(fallbackParse(receiptText)); return
-        }
-        Task { @MainActor in
-            do {
-                let data = try await StockedWorkerClient.requestData(route: .receiptText,
-                                                                     payload: payload,
-                                                                     timeout: 45,
-                                                                     cacheTTL: 0)
-                if let items = self.decodeItems(from: data), !items.isEmpty {
-                    self.applyParsed(items, from: data)
-                } else {
-                    self.setParsed(fallbackParse(receiptText)); self.isProcessing = false
-                }
-            } catch {
-                self.errorMsg = "Smart reading was unavailable — showing a basic scan instead."
-                self.setParsed(fallbackParse(receiptText))
-                self.isProcessing = false
+        receiptParseTask = Task { @MainActor in
+            defer { if receiptScanID == scanID { isProcessing = false } }
+            guard !receiptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                errorMsg = "No receipt text found. Try a clearer image."
+                return
             }
+            if AppleOnDeviceReceipt.isAvailable,
+               let local = try? await AppleOnDeviceReceipt.parse(text: receiptText, storeHint: storeHint),
+               local.complete, !Task.isCancelled, receiptScanID == scanID {
+                let sourceRows = Set(receiptText.split(whereSeparator: \.isNewline).map { FoodNameMatcher.normalized(String($0)) })
+                let rows = local.lines.compactMap { line -> [String: Any]? in
+                    let source = FoodNameMatcher.normalized(line.rawText)
+                    guard !source.isEmpty, sourceRows.contains(source), line.confidence >= 0.55 else { return nil }
+                    var row: [String: Any] = ["raw": line.rawText, "resolved": line.name,
+                                              "quantity": min(999, line.quantity), "isFood": true]
+                    row["unitPrice"] = line.unitPrice
+                    row["totalPrice"] = line.totalPrice
+                    return row
+                }
+                // A partial or ungrounded model result must not discard receipt rows.
+                if rows.count == local.lines.count {
+                    let items = normalizeReceiptRows(rows)
+                    if !items.isEmpty {
+                        setParsed(items, preservingReviewedRows: preservingReviewedRows)
+                        return
+                    }
+                }
+            }
+            guard !Task.isCancelled, receiptScanID == scanID else { return }
+            let filtered = StockedAIPrivacy.receiptTextForCloud(receiptText)
+            let canSend = allowCloud && StockedAIPrivacy.allows(.receiptText)
+                && StockedWorkerClient.isConfigured && ConnectivityMonitor.isOnlineFlag
+                && !filtered.isEmpty
+            if canSend {
+                let result = try? await StockedWorkerClient.requestData(
+                    route: .receiptText, payload: ["receipt": filtered], timeout: 25, cacheTTL: 0
+                )
+                guard !Task.isCancelled, receiptScanID == scanID else { return }
+                if let result, let items = decodeItems(from: result, groundIn: filtered), !items.isEmpty {
+                    setParsed(items, preservingReviewedRows: preservingReviewedRows)
+                    return
+                }
+                errorMsg = "Cloud reading wasn't available. Showing a basic scan instead."
+            }
+            setParsed(fallbackParse(receiptText), preservingReviewedRows: preservingReviewedRows)
         }
-    }
-
-    /// Apply parsed items; #4 multi-photo appends instead of replacing; also reads
-    /// store + date (#5) from the AI response meta if present.
-    private func applyParsed(_ items: [ReceiptLineItem], from data: Data) {
-        setParsed(items)
-        // #5 — pull store/date from the response's meta object if the model returned one.
-        if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           let content = json["content"] as? [[String: Any]],
-           let text = content.first?["text"] as? String,
-           let metaStart = text.range(of: "\"_meta\"") {
-            _ = metaStart  // meta is best-effort; store detection also runs on OCR text below
-        }
-        if detectedStore.isEmpty { detectedStore = detectStoreName(from: capturedText) }
-        isProcessing = false
     }
 
     /// Every parse path (photo, OCR text, offline fallback) lands here, so a second
     /// page of a long receipt is appended to the reviewed list instead of replacing it.
-    private func setParsed(_ items: [ReceiptLineItem]) {
-        guard isAddingAnotherPage else { lineItems = items; return }
-        var combined = lineItems
-        for it in items where !combined.contains(where: { $0.resolved.lowercased() == it.resolved.lowercased() }) {
-            combined.append(it)
+    private func setParsed(_ items: [ReceiptLineItem], preservingReviewedRows: Bool = false) {
+        if preservingReviewedRows {
+            lineItems = ReceiptLineReviewPolicy.mergeRetry(reviewed: lineItems, recovered: items,
+                                                           excluding: receiptRetryExclusions)
+            return
         }
-        lineItems = combined
+        guard isAddingAnotherPage else { lineItems = items; return }
+        lineItems = ReceiptLineReviewPolicy.appendPage(reviewed: lineItems, parsed: items)
         isAddingAnotherPage = false
     }
 
     /// Shared decoder: Anthropic response → [ReceiptLineItem] (brand/price/qty aware).
-    private func decodeItems(from data: Data) -> [ReceiptLineItem]? {
+    private func decodeItems(from data: Data, groundIn filteredText: String) -> [ReceiptLineItem]? {
         guard let response = try? AIResponseDecoder.textResponse(from: data),
               let jsonData = try? AIResponseDecoder.jsonData(from: response.text, root: "["),
               let array = try? JSONSerialization.jsonObject(with: jsonData) as? [[String: Any]] else { return nil }
+        guard let grounded = ReceiptOCRPolicy.groundCloudRows(array, in: filteredText) else { return nil }
+        return normalizeReceiptRows(grounded)
+    }
+
+    private func normalizeReceiptRows(_ array: [[String: Any]]) -> [ReceiptLineItem] {
         let receiptDB = ReceiptDatabase.shared
         let abbreviationDB = ReceiptAbbreviationDatabase.shared
         let storeHint = detectedStore.isEmpty ? session.preferredStore : detectedStore
@@ -1280,27 +1472,16 @@ extension ReceiptScannerView {
             let confidence = Int(AICorrectionStore.shared.adjustedConfidence(
                 kind: .itemName, original: raw, predicted: normalized.resolved, base: baseConfidence
             ) * 100)
+            let parsedBrand = (object["brand"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let brand = parsedBrand.flatMap { $0.isEmpty ? nil : $0 } ?? normalized.brand
             return ReceiptLineItem(rawText: raw, resolved: normalized.resolved, isFood: true,
                                    zone: decision.zone.rawValue, suggestedExpiry: expiry,
                                    quantity: max(1, quantity), confidence: confidence,
-                                   brand: (object["brand"] as? String) ?? normalized.brand,
+                                   brand: brand,
+                                   sizeAmount: normalized.sizeAmount, sizeUnit: normalized.sizeUnit,
                                    unitPrice: unitPrice, totalPrice: totalPrice)
         }
-        return ReceiptProcessingService.consolidate(parsed, key: \.resolved, quantity: \.quantity) { item, total in
-            var copy = item; copy.quantity = total; return copy
-        }
-    }
-
-    private static func downscaledJPEG(_ image: UIImage, maxDimension: CGFloat, quality: CGFloat) -> Data? {
-        let size = image.size
-        guard size.width > 0, size.height > 0 else { return nil }
-        let scale = min(1, maxDimension / max(size.width, size.height))
-        let newSize = CGSize(width: size.width * scale, height: size.height * scale)
-        let fmt = UIGraphicsImageRendererFormat.default(); fmt.scale = 1
-        let rendered = UIGraphicsImageRenderer(size: newSize, format: fmt).image { _ in
-            image.draw(in: CGRect(origin: .zero, size: newSize))
-        }
-        return rendered.jpegData(compressionQuality: quality)
+        return ReceiptLineReviewPolicy.consolidate(parsed)
     }
 
     private func fallbackParse(_ text: String) -> [ReceiptLineItem] {
@@ -1331,7 +1512,8 @@ extension ReceiptScannerView {
                 return ReceiptLineItem(rawText: raw, resolved: resolved, isFood: true,
                                        zone: zone.rawValue, suggestedExpiry: expiry,
                                        quantity: normalized?.quantity ?? 1,
-                                       brand: normalized?.brand)
+                                       brand: normalized?.brand,
+                                       sizeAmount: normalized?.sizeAmount, sizeUnit: normalized?.sizeUnit)
             }
     }
 }

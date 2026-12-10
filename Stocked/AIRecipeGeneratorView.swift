@@ -16,6 +16,7 @@ struct AIRecipeGeneratorView: View {
     @Environment(\.stockedMotion) private var motion
     private func close() { if let stockedDismiss { stockedDismiss() } else { dismiss() } }
 
+
     // Input
     @State private var idea: String = ""
     @State private var haveText: String = ""        // comma-separated on-hand ingredients
@@ -29,9 +30,15 @@ struct AIRecipeGeneratorView: View {
     @State private var result: GeneratedRecipe? = nil
     @State private var errorText: String? = nil
     @State private var didSave = false
+    @State private var saveError: String?
     @State private var chipRailPositions: [String: String] = [:]
 
     @FocusState private var ideaFocused: Bool
+
+    init(initialIdea: String = "", initialIngredients: [String] = []) {
+        _idea = State(initialValue: initialIdea)
+        _haveText = State(initialValue: initialIngredients.joined(separator: ", "))
+    }
 
     private let dietaryOptions = ["Any", "Vegetarian", "Vegan", "Gluten-free", "High-protein"]
     private let timeOptions    = ["Any", "15 min", "30 min", "1 hour"]
@@ -181,8 +188,8 @@ struct AIRecipeGeneratorView: View {
             .disabled(!canGenerate || isGenerating)
             .padding(.top, 4)
 
-            if !RecipeGeneratorAI.isAvailable {
-                Text("AI recipes need an internet connection and the recipe service set up.")
+            if !RecipeGeneratorAI.isOnDeviceAvailable {
+                Text("Recipe creation needs Apple Intelligence to be available on this device. You can still browse, import, or write recipes.")
                     .scaledFont(12)
                     .foregroundStyle(session.themeTextColor.opacity(0.7))
             }
@@ -190,7 +197,7 @@ struct AIRecipeGeneratorView: View {
     }
 
     private var canGenerate: Bool {
-        idea.trimmingCharacters(in: .whitespacesAndNewlines).count >= 3 && RecipeGeneratorAI.isAvailable
+        idea.trimmingCharacters(in: .whitespacesAndNewlines).count >= 3 && RecipeGeneratorAI.isOnDeviceAvailable
     }
 
     // MARK: - Result
@@ -200,6 +207,10 @@ struct AIRecipeGeneratorView: View {
             Text(r.title.recipeDisplayTitle)
                 .font(.stockedSerif(22, weight: .bold))
                 .foregroundStyle(session.themeTextColor)
+
+            Text("AI-generated. Check ingredients and quantities, especially for allergies, before cooking.")
+                .scaledFont(12)
+                .foregroundStyle(session.themeTextColor.opacity(0.8))
 
             HStack(spacing: 14) {
                 if !r.cookTime.isEmpty { metaPill(icon: "clock", text: r.cookTime) }
@@ -246,11 +257,15 @@ struct AIRecipeGeneratorView: View {
                     .foregroundStyle(session.themeTextColor.opacity(0.7))
             }
 
+            if let saveError {
+                Text(saveError).scaledFont(13).foregroundStyle(Color.stockedErrorInk)
+            }
             // Actions
             HStack(spacing: 12) {
                 Button {
                     result = nil
                     didSave = false
+                    saveError = nil
                 } label: {
                     Text("Start Over")
                         .scaledFont(15, weight: .semibold)
@@ -261,8 +276,7 @@ struct AIRecipeGeneratorView: View {
                 }.buttonStyle(.plain)
 
                 Button {
-                    session.guestStore.saveGeneratedRecipe(r)
-                    didSave = true
+                    saveGeneratedDraft(r)
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: didSave ? "checkmark" : "tray.and.arrow.down")
@@ -279,6 +293,30 @@ struct AIRecipeGeneratorView: View {
             }
             .padding(.top, 8)
         }
+    }
+
+    private func saveGeneratedDraft(_ generated: GeneratedRecipe) {
+        saveError = nil
+        guard !didSave else { return }
+        var recipe = RecipeAdapter.userRecipe(from: generated, persistentID: UUID())
+        let original = recipe.instructions.joined(separator: "\n")
+        guard !recipe.ingredients.isEmpty, !recipe.instructions.isEmpty,
+              var privateSource = try? PortableRecipeSource(
+                format: "AI Draft", filename: "Generated recipe", originalText: original) else {
+            saveError = "This draft is incomplete. Try creating it again."
+            return
+        }
+        privateSource.catalogueSharingApproved = false
+        recipe.portableSource = privateSource
+        recipe.sourceName = "Created with AI"
+        session.guestStore.addUserRecipe(recipe)
+        guard session.guestStore.userRecipes.contains(where: { $0.id == recipe.id }) else {
+            saveError = "Your recipe wasn’t saved. Try again."
+            return
+        }
+        didSave = true
+        let saved = recipe
+        Task(priority: .background) { await RecipeDatabaseManager.shared.save(userRecipe: saved) }
     }
 
     // MARK: - Generate action
@@ -308,11 +346,11 @@ struct AIRecipeGeneratorView: View {
             mustUse: Array(mustUse),
             dietaryRules: DietaryGuard.Rules(allergens: session.guestStore.cookingProfile.allergens)
         )
-        if let recipe = await RecipeGeneratorAI.generate(idea: idea, options: opts) {
+        if let recipe = await RecipeGeneratorAI.generateOnDevice(idea: idea, options: opts) {
             motion.animate(.selection, intent: .opacity) { result = recipe }
             AppAnalytics.shared.log(.recipeImported)
         } else {
-            errorText = "Couldn't generate a recipe just now. Check your connection and try again."
+            errorText = "Couldn't make a recipe from that request. Try a shorter description or simpler ingredients."
         }
     }
 

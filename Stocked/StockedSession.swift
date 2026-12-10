@@ -3,8 +3,8 @@
 // The Worker issues a signed, ~1h session token (X-Stocked-Session) that the app
 // sends alongside the shipping X-Stocked-Key. This reduces reliance on the static
 // shared key (which ships in the app and can be extracted). Everything here is
-// ADDITIVE and fail-open: if a token can't be fetched, requests still go with
-// X-Stocked-Key alone, exactly as before — nothing breaks.
+// issued on the exact Stocked Unified Worker origin. Cloud AI requires this
+// token; on-device processing remains available if session setup fails.
 //
 // Default path is a guest session (works with no sign-in). When Sign in with
 // Apple provides an identity token, we upgrade to a full session on the next
@@ -27,6 +27,7 @@ actor StockedSession {
     /// A valid session token, fetching/refreshing as needed. Returns nil (never throws)
     /// so callers can treat the session header as best-effort.
     func currentToken() async -> String? {
+        guard StockedAIPrivacy.hasUserOwnedCloudConnection else { return nil }
         if let t = token, Date() < expiresAt.addingTimeInterval(-earlyRefresh) { return t }
         if let existing = inFlight { return await existing.value }
         let task = Task<String?, Never> { await self.fetchToken() }
@@ -55,9 +56,8 @@ actor StockedSession {
     // MARK: - Fetch
 
     private func fetchToken() async -> String? {
-        guard let base = URL(string: BuildConfig.receiptWorkerURL) else { return nil }
         let usingApple = appleIdentityToken != nil
-        let endpoint = base.appendingPathComponent(usingApple ? "session/apple" : "session/guest")
+        guard let endpoint = StockedUnifiedWorker.aiURL(usingApple ? "session/apple" : "session/guest") else { return nil }
 
         var request = URLRequest(url: endpoint)
         request.httpMethod = "POST"
@@ -71,7 +71,7 @@ actor StockedSession {
         }
 
         do {
-            let (data, response) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await StockedAIHTTP.session.data(for: request)
             guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
                   let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let session = obj["session"] as? String, !session.isEmpty else {

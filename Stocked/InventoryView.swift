@@ -4,19 +4,37 @@ import Combine
 import PhotosUI
 import os
 
-// iPad split-view (master list | detail editor) size presets. Replaces the draggable
-// divider: the user picks how the space is divided from a small set of named options.
-// listWidth is the master (list) pane width in points; the editor fills the rest.
+/// Width policy shared by iPad inventory browsing and its item inspector.
+struct StockedInventoryWidthPolicy {
+    let isPad: Bool
+    let width: CGFloat
+    let accessibilityText: Bool
+
+    static let dividerWidth: CGFloat = 14
+    var allowsInspector: Bool { isPad && width >= 880 && !accessibilityText }
+
+    func columns(inspecting: Bool) -> Int {
+        isPad && width >= 760 && !accessibilityText && !inspecting ? 2 : 1
+    }
+
+    func listWidth(fraction: CGFloat) -> CGFloat {
+        let usable = width - Self.dividerWidth
+        return max(320, min(usable * fraction, usable - 360))
+    }
+}
+
+// The list can use a smaller or larger share of its current window. The editor
+// always keeps enough width for its labels and fields.
 enum SplitPreset: String, CaseIterable {
     case narrowList   // small list, large editor
     case even         // balanced
     case wideList     // large list, small editor
 
-    var listWidth: CGFloat {
+    var listFraction: CGFloat {
         switch self {
-        case .narrowList: return 360
-        case .even:       return 540
-        case .wideList:   return 680
+        case .narrowList: return 1.0 / 3.0
+        case .even:       return 0.5
+        case .wideList:   return 2.0 / 3.0
         }
     }
     var label: String {
@@ -57,7 +75,7 @@ struct InventoryView: View {
         _selectedZone = State(initialValue: initialZone)
     }
     @Environment(AppSession.self) var session
-    @Environment(\.stockedDevice) private var device
+    @Environment(\.stockedLayout) private var layoutMetrics
     @Environment(\.stockedMotion) private var motion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @FocusState private var inventorySearchFocused: Bool
@@ -70,13 +88,12 @@ struct InventoryView: View {
     @State private var deepLinkItem: LocalInventoryItem? = nil
     // Split-view master (list) width is chosen from presets, not dragged.
     @State private var splitPreset: SplitPreset = SplitPreset.load()
-    private var splitListWidth: CGFloat { splitPreset.listWidth }
+    private var splitListWidth: CGFloat { inventoryLayout.listWidth(fraction: splitPreset.listFraction) }
     @State private var activeSheet:    InventorySheet? = nil
     @State private var editMode       = false
     @State private var selectedIDs:    Set<UUID> = []
     @State private var showZonePicker  = false
     @State private var showSearchField = false   // #245 — header magnifier toggles the field
-    @State private var showSortDialog  = false   // #245 — header funnel
     @State private var showAllRows     = false   // #245 — "View All <zone> Items" footer
     @State private var listHasScrolled = false
     let zones = ["All","Fridge","Freezer","Pantry","Staples"]
@@ -150,27 +167,28 @@ struct InventoryView: View {
     var startWithSearch: Bool = false                  // #246 — hub magnifier opens list with search live
     @State private var inventoryShareCSV: String? = nil // #20 share payload
 
-    // iPad orientation — master-detail split is only used in landscape, where there's
-    // room for two panes. Portrait keeps the single full-width list (taps open the sheet).
-    // iPad orientation — kept in state and updated on rotation so the view re-renders
-    // immediately (a plain computed read isn't observed by SwiftUI, so rotation didn't
-    // apply until you navigated away and back).
-    @State private var isLandscape: Bool = StockedScreen.isLandscape
-    private var splitActive: Bool { device == .tablet && isLandscape }
-    // Shalise's feedback: in landscape, start full-screen (list only) and only switch to a
-    // split view once an item is actually selected. So the detail pane is gated on a selection.
-    private var showDetailPane: Bool { splitActive && detailItemID != nil }
+    private var inventoryLayout: StockedInventoryWidthPolicy {
+        StockedInventoryWidthPolicy(isPad: UIDevice.current.userInterfaceIdiom == .pad,
+                                    width: layoutMetrics.contentWidth,
+                                    accessibilityText: dynamicTypeSize.isAccessibilitySize)
+    }
 
-    private func refreshOrientation() {
-        let landscape = StockedScreen.isLandscape
-        if landscape != isLandscape {
-            withAnimation(StockedMotion.ui(.standard)) { isLandscape = landscape }
-        }
+    private var splitActive: Bool { inventoryLayout.allowsInspector }
+
+    // Keep the whole canvas for browsing until an item is selected on a wide iPad.
+    private var showDetailPane: Bool { splitActive && detailItemID != nil }
+    // A selected editor remains the same view on resize. In a narrow window it
+    // takes over the canvas, so an in-progress edit isn't discarded.
+    private var editorTakesCanvas: Bool { detailItemID != nil && !splitActive }
+    private var workspaceLayout: AnyLayout {
+        editorTakesCanvas
+            ? AnyLayout(VStackLayout(spacing: 0))
+            : AnyLayout(HStackLayout(spacing: 0))
     }
 
     var body: some View {
         StockedShell(showBack: true, scrollDisabled: true,
-                     trailingIcon: "magnifyingglass", trailingLabel: "Search",
+                     trailingIcon: editorTakesCanvas ? nil : "magnifyingglass", trailingLabel: "Search",
                      onTrailing: {
                          motion.animate(.selection, intent: .spatial) {
                              showSearchField.toggle()
@@ -178,9 +196,10 @@ struct InventoryView: View {
                          }
                          inventorySearchFocused = showSearchField
                      },
-                     trailingIcon2: "line.3.horizontal.decrease", trailingLabel2: "Sort",
-                     onTrailing2: { showSortDialog = true }, canvasColor: session.inventoryCanvas) {
-            HStack(spacing: 0) {
+                     trailingMenu: editorTakesCanvas ? nil : AnyView(headerSortMenu),
+                     canvasColor: session.inventoryCanvas) {
+            workspaceLayout {
+            if !editorTakesCanvas {
             VStack(alignment: .leading, spacing: 0) {
 
                 if !listHasScrolled {
@@ -274,13 +293,7 @@ struct InventoryView: View {
                             .foregroundStyle(session.themeSecondaryText)
                     }
                     Spacer()
-                    Menu {
-                        ForEach(InvSort.allCases, id: \.self) { mode in
-                            Button { invSort = mode } label: {
-                                Label(mode.rawValue, systemImage: invSort == mode ? "checkmark" : "arrow.up.arrow.down")
-                            }
-                        }
-                    } label: {
+                    Menu { sortMenuActions } label: {
                         HStack(spacing: 5) {
                             Text("Sort: \(invSort.rawValue)")
                                 .scaledFont(12, weight: .semibold)
@@ -303,15 +316,11 @@ struct InventoryView: View {
                 // ── SCROLLABLE LIST ──────────────────────────────────────
                 inventoryListScroll
             }
+            .frame(width: showDetailPane ? splitListWidth : nil)
             .frame(maxWidth: showDetailPane ? splitListWidth : .infinity)
-            .animation(StockedMotion.ui(.standard), value: splitListWidth)
+            }
 
             detailPane
-            }
-        }
-        .confirmationDialog("Sort by", isPresented: $showSortDialog, titleVisibility: .visible) {
-            ForEach(InvSort.allCases, id: \.self) { mode in
-                Button(mode.rawValue) { invSort = mode }
             }
         }
         .onChange(of: invSort) { _, newValue in
@@ -339,14 +348,7 @@ struct InventoryView: View {
                 .transition(.stockedMove(edge: .bottom).combined(with: .opacity))
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: UIDevice.orientationDidChangeNotification)) { _ in
-            // Re-read interface orientation on rotation. Uses interfaceOrientation (not
-            // device orientation) so face-up/face-down don't flip the layout.
-            refreshOrientation()
-        }
         .onAppear {
-            UIDevice.current.beginGeneratingDeviceOrientationNotifications()
-            refreshOrientation()
             // Keep expiry reminders in sync with current inventory (#9).
             DailyBriefNotificationManager.shared.rescheduleExpiryIfNeeded(store: session.guestStore)
             // The morning brief carries counts too; refresh it with the current kitchen.
@@ -354,7 +356,7 @@ struct InventoryView: View {
             // Keep the "use it up" cook suggestion in sync too (#13).
             DailyBriefNotificationManager.shared.scheduleCookSuggestionIfEnabled(store: session.guestStore)
         }
-        .sheet(item: $activeSheet) { sheet in
+        .stockedSheet(item: $activeSheet) { sheet in
             switch sheet {
             case .add:
                 AddItemSheet(defaultZone: selectedZone == "All" ? "Fridge" : selectedZone).environment(session)
@@ -369,7 +371,7 @@ struct InventoryView: View {
                 }
             }
         }
-        .sheet(isPresented: Binding(get: { inventoryShareCSV != nil },
+        .stockedSheet(isPresented: Binding(get: { inventoryShareCSV != nil },
                                     set: { if !$0 { inventoryShareCSV = nil } })) {
             // #20 — write CSV to a temp file and present the system share sheet.
             if let csv = inventoryShareCSV {
@@ -381,11 +383,11 @@ struct InventoryView: View {
         .onReceive(NotificationCenter.default.publisher(for: .stockedOpenInventoryItem)) { note in
             guard let idStr = note.object as? String, let uuid = UUID(uuidString: idStr) else { return }
             if let match = session.guestStore.inventoryItems.first(where: { $0.id == uuid }) {
-                if splitActive { motion.animate(.navigation, intent: .spatial) { detailItemID = uuid } }
+                if splitActive { selectForInspector(uuid) }
                 else { deepLinkItem = match }
             }
         }
-        .sheet(item: $deepLinkItem) { item in
+        .stockedSheet(item: $deepLinkItem) { item in
             NavigationStack { EditItemSheet(item: item).environment(session) }
         }
     }
@@ -607,6 +609,26 @@ struct InventoryView: View {
         .transition(.opacity.combined(with: .stockedMove(edge: .top)))
     }
 
+    private var headerSortMenu: some View {
+        Menu { sortMenuActions } label: {
+            Image(systemName: "line.3.horizontal.decrease")
+                .font(.stockedSystem(size: 20, weight: .regular))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel("Sort inventory")
+        .accessibilityValue(invSort.rawValue)
+        .accessibilityIdentifier("inventory.header.sort")
+    }
+
+    private var sortMenuActions: some View {
+        ForEach(InvSort.allCases, id: \.self) { mode in
+            Button { invSort = mode } label: {
+                Label(mode.rawValue, systemImage: invSort == mode ? "checkmark" : "arrow.up.arrow.down")
+            }
+        }
+    }
+
     @ViewBuilder private var searchSortExportBar: some View {
         HStack(spacing: 8) {
             HStack(spacing: 6) {
@@ -626,15 +648,7 @@ struct InventoryView: View {
             .padding(.horizontal, 10).padding(.vertical, 8)
             .background(session.themeButtonColor.opacity(0.6)).clipShape(Capsule())
 
-            Menu {
-                ForEach(InvSort.allCases, id: \.self) { mode in
-                    Button {
-                        invSort = mode
-                    } label: {
-                        Label(mode.rawValue, systemImage: invSort == mode ? "checkmark" : "arrow.up.arrow.down")
-                    }
-                }
-            } label: {
+            Menu { sortMenuActions } label: {
                 Image(systemName: "arrow.up.arrow.down")
                     .scaledFont(13, weight: .semibold)
                     .foregroundStyle(Color.stockedWhite)
@@ -747,6 +761,8 @@ struct InventoryView: View {
             }
             .padding(.bottom, 12)
           }
+        } else if inventoryLayout.isPad {
+            tabletInventoryScroll
         } else {
             // #UIKit — the populated pantry is a UICollectionView (real cell reuse, the
             // whole list scrolls smoothly) instead of a LazyVStack capped at 8 rows.
@@ -762,75 +778,113 @@ struct InventoryView: View {
                                    listHasScrolled = collapsed
                                }
                            }) { item in
-                InventoryItemRow(item: item, onSelect: splitActive ? { id in
-                    motion.animate(.navigation, intent: .spatial) {
-                        detailItemID = id
-                        if splitPreset == .wideList { splitPreset = .even; splitPreset.save() }
-                    }
-                } : nil)
-                .environment(session)
+                InventoryItemRow(item: item)
+                    .environment(session)
             }
         }
     }
 
+    private var tabletInventoryScroll: some View {
+        let columns = Array(repeating: GridItem(.flexible(minimum: 0), spacing: 12, alignment: .top),
+                            count: inventoryLayout.columns(inspecting: showDetailPane))
+        return ScrollView(.vertical, showsIndicators: true) {
+            LazyVGrid(columns: columns, alignment: .leading, spacing: 10) {
+                ForEach(items) { item in
+                    InventoryItemRow(item: item, onSelect: inventorySelectionHandler,
+                                     isInspectorSelection: showDetailPane && detailItemID == item.id)
+                }
+            }
+            .padding(.horizontal, 24)
+            .padding(.top, 4)
+            .padding(.bottom, 12)
+        }
+        .onScrollGeometryChange(for: Bool.self) { geometry in
+            geometry.contentOffset.y + geometry.contentInsets.top > 24
+        } action: { _, collapsed in
+            guard listHasScrolled != collapsed else { return }
+            withAnimation(StockedMotion.ui(.standard)) { listHasScrolled = collapsed }
+        }
+    }
+
+    private var inventorySelectionHandler: ((UUID) -> Void)? {
+        guard splitActive else { return nil }
+        return { id in selectForInspector(id) }
+    }
+
+    private func selectForInspector(_ id: UUID) {
+        motion.animate(.navigation, intent: .spatial) { detailItemID = id }
+    }
+
     @ViewBuilder private var detailPane: some View {
-        // iPad master-detail: selected item's editor fills the right pane. (#3) Landscape
-        // only, and only once an item is selected — otherwise the list is full-screen.
         if showDetailPane {
-            // Static divider — split width is set via presets, not by dragging.
+            // Static divider: choose a preset instead of dragging.
             ZStack {
                 Divider()
                 Capsule()
                     .fill(session.themeTextColor.opacity(0.25))
                     .frame(width: 4, height: 40)
             }
-            .frame(width: 14)
-            Group {
-                if let id = detailItemID,
-                   let item = session.guestStore.inventoryItems.first(where: { $0.id == id }) {
-                    VStack(spacing: 0) {
-                        HStack(spacing: 8) {
-                            // Split-view size presets — how the list/editor space is divided.
-                            ForEach(SplitPreset.allCases, id: \.self) { preset in
-                                Button {
-                                    withAnimation(StockedMotion.ui(.selection)) { splitPreset = preset }
-                                    splitPreset.save()
-                                    HapticManager.light()
-                                } label: {
-                                    Text(preset.label)
-                                        .scaledFont(12, weight: .semibold)
-                                        .foregroundStyle(splitPreset == preset ? Color.stockedAccentInk : session.themeTextColor.opacity(0.7))
-                                        .padding(.horizontal, 12).padding(.vertical, 6)
-                                        .background(
-                                            Capsule().fill(splitPreset == preset
-                                                ? session.themeButtonColor
-                                                : session.themeButtonColor.opacity(0.4)))
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel("Split layout: \(preset.label)")
+            .frame(width: StockedInventoryWidthPolicy.dividerWidth)
+            .accessibilityHidden(true)
+        }
+
+        if let id = detailItemID {
+            VStack(spacing: 0) {
+                HStack(spacing: 8) {
+                    if showDetailPane {
+                        ForEach(SplitPreset.allCases, id: \.self) { preset in
+                            Button {
+                                withAnimation(StockedMotion.ui(.selection)) { splitPreset = preset }
+                                splitPreset.save()
+                                HapticManager.light()
+                            } label: {
+                                Text(preset.label)
+                                    .scaledFont(12, weight: .semibold)
+                                    .foregroundStyle(splitPreset == preset ? Color.stockedAccentInk : session.themeTextColor.opacity(0.7))
+                                    .padding(.horizontal, 12).padding(.vertical, 6)
+                                    .background(
+                                        Capsule().fill(splitPreset == preset
+                                            ? session.themeButtonColor
+                                            : session.themeButtonColor.opacity(0.4)))
                             }
-                            Spacer()
-                            Button { withAnimation { detailItemID = nil } } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .scaledFont(22)
-                                    .foregroundStyle(session.themeTextColor.opacity(0.7))
-                            }.buttonStyle(.plain).padding(12)
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Split layout: \(preset.label)")
+                            .accessibilityAddTraits(splitPreset == preset ? .isSelected : [])
                         }
-                        .padding(.leading, 12)
-                        EditItemSheet(item: item).environment(session)
-                            .id(item.id)   // rebuild editor when a different item is picked
                     }
+                    Spacer()
+                    Button(action: closeInspector) {
+                        Image(systemName: "xmark.circle.fill")
+                            .scaledFont(22)
+                            .foregroundStyle(session.themeTextColor.opacity(0.7))
+                            .frame(width: 44, height: 44)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Close item details")
+                }
+                .padding(.horizontal, 12)
+                if let item = session.guestStore.inventoryItems.first(where: { $0.id == id }) {
+                    StockedContainerLayout {
+                        EditItemSheet(item: item, onClose: closeInspector)
+                            .environment(session)
+                    }
+                    .id(item.id)  // rebuild the editor only when a different item is picked
                 } else {
                     VStack(spacing: 12) {
                         Image(systemName: "hand.tap")
                             .scaledFont(40).foregroundStyle(session.themeTextColor.opacity(0.7))
-                        Text("Select an item to view details")
+                        Text("This item is no longer in your inventory")
                             .scaledFont(14).foregroundStyle(session.themeSecondaryText)
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+
+    private func closeInspector() {
+        motion.animate(.navigation, intent: .spatial) { detailItemID = nil }
     }
 
     @ViewBuilder
@@ -838,13 +892,8 @@ struct InventoryView: View {
         SubcategoryDisclosure(
             editMode: editMode,
             selectedIDs: $selectedIDs,
-            onSelect: splitActive ? { id in
-                motion.animate(.navigation, intent: .spatial) {
-                    detailItemID = id
-                    // Give the detail pane room if the list preset is the widest one.
-                    if splitPreset == .wideList { splitPreset = .even; splitPreset.save() }
-                }
-            } : nil,
+            onSelect: inventorySelectionHandler,
+            inspectedItemID: showDetailPane ? detailItemID : nil,
             title: subcat,
             items: subcatItems,
             isExpanded: expandedSubs.contains(subcat)
@@ -996,6 +1045,7 @@ struct SubcategoryDisclosure: View {
     var editMode: Bool = false
     var selectedIDs: Binding<Set<UUID>>? = nil
     var onSelect: ((UUID) -> Void)? = nil
+    var inspectedItemID: UUID? = nil
     let title:      String
     let items:      [LocalInventoryItem]
     let isExpanded: Bool
@@ -1051,7 +1101,8 @@ struct SubcategoryDisclosure: View {
                             }
                             .buttonStyle(.plain)
                         } else {
-                            InventoryItemRow(item: item, onSelect: onSelect)
+                            InventoryItemRow(item: item, onSelect: onSelect,
+                                             isInspectorSelection: inspectedItemID == item.id)
                                 .padding(.horizontal, 4)
                         }
                         if item.id != items.last?.id {
@@ -1181,6 +1232,7 @@ struct InventoryItemRow: View {
     @Environment(AppSession.self) var session
     let item: LocalInventoryItem
     var onSelect: ((UUID) -> Void)? = nil   // iPad: route tap to detail pane instead of sheet
+    var isInspectorSelection = false
     @State private var showUndo = false
     @State private var undoItem: LocalInventoryItem? = nil
     // Single .sheet(item:) — stacked .sheet(isPresented:) made these need a second tap.
@@ -1216,12 +1268,7 @@ struct InventoryItemRow: View {
     }
 
     private func consume(finishAll: Bool) {
-        guard let undo = session.guestStore.consumeInventory(id: item.id, finishAll: finishAll) else { return }
-        ToastCenter.shared.undo(finishAll ? "Finished \(item.name.displayNormalized)" : "Used one \(item.name.displayNormalized)") {
-            if !session.guestStore.undoInventoryConsumption(undo) {
-                ToastCenter.shared.info("Item or shopping list changed. Your newer changes were kept.")
-            }
-        }
+        performInventoryConsumption(store: session.guestStore, id: item.id, finishAll: finishAll)
     }
 
     private func markOpened() {
@@ -1312,24 +1359,29 @@ struct InventoryItemRow: View {
                         .scaledFont(12, weight: .semibold)
                         .foregroundStyle(batteryColor)
                 }
-                Image(systemName: "chevron.right")
+                Image(systemName: isInspectorSelection ? "checkmark.circle.fill" : "chevron.right")
                     .scaledFont(12, weight: .semibold)
                     .foregroundStyle(session.inventoryGold)
+                    .accessibilityHidden(true)
             }
             .padding(.horizontal, 14).padding(.vertical, 13)
-            .background(item.isExpired ? Color.red.opacity(0.08)
+            .background(isInspectorSelection ? session.themeButtonColor.opacity(0.2)
+                        : item.isExpired ? Color.red.opacity(0.08)
                         : (session.isDarkMode ? session.themeCardColor : session.inventoryCanvas.opacity(0.5)))
             .clipShape(RoundedRectangle(cornerRadius: StockedUI.cornerRadiusMd))
             .overlay(RoundedRectangle(cornerRadius: StockedUI.cornerRadiusMd)
-                .stroke(item.isExpired ? Color.red.opacity(0.3) : session.inventoryGold.opacity(0.25), lineWidth: 0.7))
+                .strokeBorder(isInspectorSelection ? session.inventoryGold
+                              : item.isExpired ? Color.red.opacity(0.3) : session.inventoryGold.opacity(0.25),
+                              lineWidth: isInspectorSelection ? 1.5 : 0.7))
         }
         .buttonStyle(.plain)
-        .accessibilityAction(named: "Used one") { consume(finishAll: false) }
+        .accessibilityAddTraits(isInspectorSelection ? .isSelected : [])
+        .accessibilityAction(named: "Use one") { consume(finishAll: false) }
         .accessibilityAction(named: "Finished") { consume(finishAll: true) }
         .accessibilityAction(named: "Mark opened on this device") { markOpened() }
         .contextMenu {
             Button { consume(finishAll: false) } label: {
-                Label("Used one", systemImage: "minus.circle")
+                Label("Use one", systemImage: "minus.circle")
             }.disabled(item.quantity <= 0 || item.level <= 0)
             Button { consume(finishAll: true) } label: {
                 Label("Finished", systemImage: "checkmark.circle")
@@ -1383,7 +1435,7 @@ struct InventoryItemRow: View {
                 Label("Remove", systemImage: "trash")
             }
         }
-        .sheet(item: $activeRowSheet) { sheet in
+        .stockedSheet(item: $activeRowSheet) { sheet in
             switch sheet {
             case .edit:
                 EditItemSheet(item: item).environment(session)

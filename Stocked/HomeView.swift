@@ -4,45 +4,69 @@ import SwiftUI
 import UniformTypeIdentifiers
 import os
 
-/// The Home recipe preview is intentionally a snapshot operation. Matching every
-/// saved recipe against every expiring item from SwiftUI's render path caused the
-/// reported multi-second Home stalls on large libraries. This pure helper can run
-/// on a utility executor and returns the one small array the widgets actually need.
+/// Home borrows Cook Now's readiness, rather than inferring it from an
+/// ingredient name match. Expiring stock can explain a match, never create one.
 nonisolated enum HomeReadyToCookPolicy {
+    struct Pick: Sendable {
+        let recipe: UserRecipe
+        let useSoonIngredient: String?
+    }
+
     static func picks(
-        recipes: [UserRecipe],
+        classified: [ClassifiedRecipe],
         inventory: [LocalInventoryItem],
         within days: Int = KitchenThresholds.expiringSoonDays,
         limit: Int = 3,
         now: Date = Date()
-    ) -> [UserRecipe] {
+    ) -> [Pick] {
         guard limit > 0 else { return [] }
-        let cutoff = now.addingTimeInterval(Double(days) * 86_400)
-        let expiring = inventory.filter {
-            $0.effectiveLevel > 0 && ($0.expirationDate.map { $0 <= cutoff } ?? false)
+        let today = Calendar.current.startOfDay(for: now)
+        let cutoff = Calendar.current.date(byAdding: .day, value: days, to: today) ?? today
+        // Check the logged date at calendar-day precision. The stock classifier
+        // already handles baseline availability; don't promote an exact candidate
+        // on Home if one of its inputs is now only represented by expired stock.
+        let available = KitchenAvailability.availableItems(in: inventory).filter {
+            $0.expirationDate.map { Calendar.current.startOfDay(for: $0) >= today } ?? true
         }
-        guard !expiring.isEmpty else { return [] }
+        let stockIndex = KitchenAvailability.index(for: Set(available.map { $0.name.lowercased() }))
+        let expiring = available.filter {
+            guard let expiry = $0.expirationDate else { return false }
+            return Calendar.current.startOfDay(for: expiry) <= cutoff
+        }.sorted { ($0.expirationDate ?? .distantFuture) < ($1.expirationDate ?? .distantFuture) }
 
-        var scored: [(recipe: UserRecipe, uses: Int)] = []
-        scored.reserveCapacity(min(recipes.count, limit * 4))
-        for recipe in recipes {
-            if Task.isCancelled { return [] }
-            var uses = 0
-            for item in expiring where recipe.ingredients.contains(where: {
-                KitchenAvailability.nameMatches($0.name, item.name)
+        // Keep only the best `limit` matches. Candidates with the same expiry
+        // day (including no expiry) retain Cook Now’s original relevance order.
+        var result: [(pick: Pick, expiryDay: Date?)] = []
+        for candidate in classified {
+            guard !Task.isCancelled else { return [] }
+            let recipe = candidate.recipe
+            guard candidate.readiness == .exact, !candidate.usesReservedIngredients,
+                  recipe.dishRole != .side, recipe.dishRole != .component,
+                  candidate.exactCount > 0, recipe.instructions.contains(where: {
+                      !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                  }),
+                  !RecipeDisplayPolicy.isDrink(title: recipe.title,
+                      categories: recipe.categories ?? [], tags: recipe.tags),
+                  candidate.resolutions.allSatisfy({ resolution in
+                      resolution.status != .inStock || KitchenAvailability.isPresent(resolution.name, in: stockIndex)
+                  }) else { continue }
+            let reason = expiring.first { item in
+                candidate.resolutions.contains { resolution in
+                    resolution.status == .inStock && KitchenAvailability.nameMatches(resolution.name, item.name)
+                }
+            }
+            let pick = Pick(recipe: recipe, useSoonIngredient: reason?.name)
+            let expiryDay = reason?.expirationDate.map { Calendar.current.startOfDay(for: $0) }
+            if let expiryDay, let index = result.firstIndex(where: {
+                $0.expiryDay.map { $0 > expiryDay } ?? true
             }) {
-                uses += 1
+                if result.count == limit { result.removeLast() }
+                result.insert((pick, expiryDay), at: index)
+            } else if result.count < limit {
+                result.append((pick, expiryDay))
             }
-            if uses > 0 { scored.append((recipe, uses)) }
         }
-        scored.sort {
-            if $0.uses != $1.uses { return $0.uses > $1.uses }
-            if $0.recipe.cookCount != $1.recipe.cookCount {
-                return $0.recipe.cookCount > $1.recipe.cookCount
-            }
-            return $0.recipe.title.localizedCaseInsensitiveCompare($1.recipe.title) == .orderedAscending
-        }
-        return Array(scored.prefix(limit).map(\.recipe))
+        return result.map(\.pick)
     }
 }
 
@@ -59,7 +83,7 @@ struct HomeView: View {
 
     // Single .sheet(item:) — stacked .sheet(isPresented:) made these need a second tap.
     private enum HomeScreenSheet: Int, Identifiable {
-        case quickUpdate, activityFeed, widgetGallery, widgetThemeGallery
+        case quickUpdate, activityFeed, widgetGallery, widgetThemeGallery, expiry, readiness, lowStock
         var id: Int { rawValue }
     }
     private enum HomeActionMenu: Int, Identifiable {
@@ -68,9 +92,6 @@ struct HomeView: View {
     }
     @State private var activeHomeSheet: HomeScreenSheet? = nil
     @State private var activeActionMenu: HomeActionMenu? = nil
-    @State private var goExpiringList   = false
-    @State private var goReadyToCook    = false   // single "cook with what I have" destination
-    @State private var goLowStock       = false
     @State private var goCookedMeals    = false
     // #250 — Daily Brief collapse state, remembered across launches.
     private let briefCollapsedKey = "stocked.homeBriefCollapsed"
@@ -88,7 +109,12 @@ struct HomeView: View {
     @State private var resizeStartFootprint: HomeWidgetGridFootprint? = nil
     @State private var resizePreviewFootprint: HomeWidgetGridFootprint? = nil
     @State private var kitchenMetrics = KitchenMetrics()
-    @State private var readyToCookPicks: [UserRecipe] = []
+    @State private var readyToCookSnapshot: (revision: String, picks: [HomeReadyToCookPolicy.Pick])?
+    private var readyToCookPicks: [HomeReadyToCookPolicy.Pick] {
+        // An old suggestion must disappear immediately when stock or plans change,
+        // even while the replacement classification is still running.
+        readyToCookSnapshot?.revision == metricsRevision ? (readyToCookSnapshot?.picks ?? []) : []
+    }
     @State private var widgetsLastUpdated = Date()
     @State private var smartWidgetSuggestions = UserDefaults.standard.bool(forKey: "stocked.smartWidgetSuggestions_v1")
     @State private var dismissedSizeRecommendations: Set<HomeWidget> = []
@@ -106,9 +132,6 @@ struct HomeView: View {
     private var metricsRevision: String {
         "\(store.inventoryRevision):\(store.groceryRevision):\(store.recipeRevision):\(store.planRevision):\(CookNowCompute.revisionKey(store: store, session: nil))"
     }
-    private var readyToCookRevision: String {
-        "\(store.inventoryRevision):\(store.recipeRevision)"
-    }
     private var usesReferencePhoneGeometry: Bool {
         // The old 393-point reference branch forced 8–11 point labels, fixed card
         // heights, and fixed internal columns on every ordinary Pro-sized phone.
@@ -123,6 +146,7 @@ struct HomeView: View {
     var body: some View {
         StockedShell {
             VStack(alignment: .leading, spacing: 0) {
+                StockedHomeNextAction(pick: readyToCookPicks.first)
                 // First run: an empty kitchen gets one clear next step instead of zeros.
                 if store.hasCompletedInitialHydration && store.inventoryItems.isEmpty {
                     gettingStartedCard
@@ -130,17 +154,16 @@ struct HomeView: View {
                 }
                 if session.designVariant == .current {
                     StockedPastelHome(metrics: kitchenMetrics,
-                        onExpiring: { goExpiringList = true },
-                        onRecipes: { goReadyToCook = true },
-                        onLowStock: { goLowStock = true })
+                        onExpiring: { activeHomeSheet = .expiry },
+                        onRecipes: { activeHomeSheet = .readiness },
+                        onLowStock: { activeHomeSheet = .lowStock })
                         .padding(.bottom, 20)
                 } else {
                     // Optional design variants: short hero, grouped sections, one primary action.
                     StockedVariantHome(metrics: kitchenMetrics,
-                        readyPicks: readyToCookPicks,
-                        onExpiring: { goExpiringList = true },
-                        onLowStock: { goLowStock = true },
-                        onRecipes: { goReadyToCook = true },
+                        onExpiring: { activeHomeSheet = .expiry },
+                        onLowStock: { activeHomeSheet = .lowStock },
+                        onRecipes: { activeHomeSheet = .readiness },
                         onAdd: { activeActionMenu = .add })
                         .padding(.bottom, 24)
                 }
@@ -206,9 +229,6 @@ struct HomeView: View {
             .frame(maxWidth: layoutMetrics.readableContentWidth)
             .frame(maxWidth: .infinity, alignment: .center)
             .padding(.horizontal, homeHorizontalPadding)
-            .navigationDestination(isPresented: $goExpiringList) { ExpiringSoonListView() }
-            .navigationDestination(isPresented: $goReadyToCook) { CookNowResultsView(focus: .readyFirst) }
-            .navigationDestination(isPresented: $goLowStock) { LowStockReportView().stockedScreen() }
             .navigationDestination(isPresented: $goCookedMeals) {
                 RecipeListView(title: "Cooked",
                                recipes: store.userRecipes.filter { $0.cookCount > 0 }).environment(session)
@@ -222,43 +242,36 @@ struct HomeView: View {
                 widgetsLastUpdated = Date()
                 // The lightweight snapshot deliberately skips recipe classification.
                 // Fill this widget from the same off-main snapshot used by Cook Now.
-                if let ready = await CookNowCompute.runYielding(store: store, session: nil),
-                   !Task.isCancelled {
-                    kitchenMetrics.mealsReady = ready.readyNow.filter { $0.readiness == .exact }.count
-                }
-            }
-            .task(id: readyToCookRevision) {
-                await Task.yield()
-                let recipes = store.userRecipes
+                let revision = metricsRevision
+                guard let ready = await CookNowCompute.runYielding(store: store, session: nil),
+                      !Task.isCancelled, revision == metricsRevision else { return }
+                kitchenMetrics.mealsReady = ready.readyNow.filter { $0.readiness == .exact }.count
                 let inventory = store.inventoryItems
-                let worker = Task.detached(priority: .utility) {
-                    HomeReadyToCookPolicy.picks(
-                        recipes: recipes,
-                        inventory: inventory,
-                        limit: 3
-                    )
+                let work = Task.detached(priority: .utility) {
+                    HomeReadyToCookPolicy.picks(classified: ready.readyNow, inventory: inventory)
                 }
-                let picks = await withTaskCancellationHandler {
-                    await worker.value
-                } onCancel: {
-                    worker.cancel()
-                }
-                guard !Task.isCancelled else { return }
-                readyToCookPicks = picks
+                let picks = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+                guard !Task.isCancelled, revision == metricsRevision else { return }
+                readyToCookSnapshot = (revision, picks)
             }
             .onReceive(NotificationCenter.default.publisher(for: .stockedPopToRoot)) { _ in
-                goExpiringList = false
+                if activeHomeSheet == .expiry || activeHomeSheet == .readiness || activeHomeSheet == .lowStock {
+                    activeHomeSheet = nil
+                }
                 if editMode { exitEditMode() }
             }
             .onReceive(NotificationCenter.default.publisher(for: .stockedOpenHomeWidgets)) { _ in
                 activeHomeSheet = .widgetGallery
             }
-            .sheet(item: $activeHomeSheet) { sheet in
+            .stockedSheet(item: $activeHomeSheet) { sheet in
                 switch sheet {
                 case .quickUpdate:   QuickUpdateSheet().environment(session)
                 case .activityFeed:  ActivityFeedSheet().environment(session)
                 case .widgetGallery: widgetGallerySheet
                 case .widgetThemeGallery: HomeWidgetThemeGallery().environment(session)
+                case .expiry: StockedContextSheet { ExpiringSoonListView() }
+                case .readiness: StockedContextSheet { CookNowResultsView(focus: .readyFirst) }
+                case .lowStock: StockedContextSheet { LowStockReportView().stockedScreen() }
                 }
             }
         }
@@ -556,7 +569,7 @@ struct HomeView: View {
                           : .stockedSerif(22, weight: .bold, relativeTo: .title2))
                     .foregroundStyle(session.themeTextColor)
                 Spacer()
-                Button("View All") { goExpiringList = true }
+                Button("View All") { activeHomeSheet = .expiry }
                     .font(.stockedSystem(size: usesReferencePhoneGeometry ? 11 : 15, weight: .semibold))
                     .foregroundStyle(Color.stockedAccentInk)
                 Image(systemName: "chevron.right")
@@ -564,14 +577,13 @@ struct HomeView: View {
                     .foregroundStyle(Color.stockedAccentInk)
             }
             .frame(height: usesReferencePhoneGeometry ? 20 : nil)
-            Button { goExpiringList = true } label: {
+            Button { activeHomeSheet = .expiry } label: {
                 lockedWidgetRow(spacing: usesReferencePhoneGeometry ? 10 : layoutMetrics.homeWidgetRowSpacing) {
                     adaptiveWidgetArtwork(
                         "home_produce_crate",
                         preferredWidth: usesReferencePhoneGeometry ? 100 : 150,
                         preferredHeight: usesReferencePhoneGeometry ? 72 : 120
                     )
-                        .scaleEffect(usesReferencePhoneGeometry ? 1.12 : 1)
                 } content: {
                     VStack(alignment: .leading, spacing: usesReferencePhoneGeometry ? 3 : 8) {
                         Text(expiringCount == 0 ? "Nothing expiring soon" : "\(expiringCount) item\(expiringCount == 1 ? "" : "s") expiring soon")
@@ -827,7 +839,7 @@ struct HomeView: View {
             }
             .overlay(alignment: .bottomLeading) {
                 if (resizingWidget == widget || previewingSizeRecommendation == widget), let preview = resizePreviewFootprint {
-                    Label(preview.storageValue, systemImage: "rectangle.resize")
+                    Label(preview.storageValue, systemImage: "arrow.up.left.and.arrow.down.right")
                         .scaledFont(11, weight: .bold)
                         .foregroundStyle(Color.stockedWhite)
                         .padding(.horizontal, 9).padding(.vertical, 6)
@@ -1121,11 +1133,11 @@ struct HomeView: View {
             }
         case .expiringCount:
             statWidget(.expiringCount, value: "\(expiringCount)", sub: expiringCount == 1 ? "expiring soon" : "expiring soon", tint: .stockedError) {
-                goExpiringList = true
+                activeHomeSheet = .expiry
             }
         case .lowStock:
             statWidget(.lowStock, value: "\(lowStockCount)", sub: "running low", tint: .stockedGold) {
-                goLowStock = true
+                activeHomeSheet = .lowStock
             }
         case .totalItems:
             statWidget(.totalItems, value: "\(store.inventoryItems.count)", sub: "items tracked", tint: .stockedGreen) {
@@ -1133,7 +1145,7 @@ struct HomeView: View {
             }
         // ── #253 action shortcuts ──
         case .cookNow:
-            actionWidget(.cookNow, tint: .stockedGold) { goReadyToCook = true }
+            actionWidget(.cookNow, tint: .stockedGold) { activeHomeSheet = .readiness }
         case .discover:
             actionWidget(.discover, tint: .stockedInfo) {
                 NotificationCenter.default.post(name: .stockedSwitchTab, object: StockedTab.recipes)
@@ -1272,38 +1284,45 @@ struct HomeView: View {
     private var gettingStartedCard: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 10) {
-                Image(systemName: "sparkles")
+                Image(systemName: "refrigerator")
                     .scaledFont(18, weight: .semibold)
                     .foregroundStyle(Color.stockedAccentInk)
-                Text("Let's stock your kitchen")
+                    .accessibilityHidden(true)
+                Text("Add your first ingredients")
                     .scaledFont(18, weight: .bold, design: .serif)
                     .foregroundStyle(session.themeTextColor)
             }
-            Text("Add a few items and Stocked instantly shows meals you can cook, what's expiring, and a smarter grocery list. Takes about a minute.")
+            Text("Start with food you already have. Stocked uses it to find recipes and track what needs using.")
                 .scaledFont(13.5)
                 .foregroundStyle(session.themeSecondaryText)
 
-            // Primary: stock common staples in one tap.
             Button {
+                NotificationCenter.default.post(name: .stockedQuickAction, object: DrawerQuickAction.addItems)
+            } label: {
+                Label("Add an ingredient", systemImage: "plus")
+                    .font(.stocked(.headline))
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .padding(.vertical, 5)
+                    .background(session.themeButtonColor, in: Capsule())
+            }
+            .buttonStyle(StockedTactileButtonStyle())
+
+            Button("Add \(StarterStaples.all.count) common staples instead") {
                 guard !seeding else { return }
                 seeding = true
-                HapticManager.success()
                 let added = session.guestStore.seedStarterStaples()
                 UsageMetrics.shared.record(.staplesSeeded, detail: "\(added)")
-                ToastCenter.shared.success(added == 1 ? "Added 1 staple" : "Added \(added) staples")
-                seeding = false
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "plus.circle.fill").scaledFont(15, weight: .semibold)
-                    Text("Stock \(StarterStaples.all.count) common staples")
-                        .scaledFont(15, weight: .semibold, design: .serif)
+                if added > 0 {
+                    ToastCenter.shared.success(added == 1 ? "Added 1 staple to Kitchen" : "Added \(added) staples to Kitchen")
+                } else {
+                    ToastCenter.shared.info("Those staples are already in Kitchen")
                 }
-                .foregroundStyle(Color.stockedWhite)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 13)
-                .background(Color.stockedCharcoal)
-                .clipShape(RoundedRectangle(cornerRadius: StockedUI.cornerRadiusXL))
+                seeding = false
             }
+            .font(.stocked(.subheadline))
+            .foregroundStyle(Color.stockedAccentInk)
+            .frame(minHeight: 44)
             .buttonStyle(.plain)
 
             // Secondary: scan a receipt or barcode (reuses Action Center routing).
@@ -1379,14 +1398,14 @@ struct HomeView: View {
     private var widgetGallerySheet: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 14) {
+                LazyVStack(alignment: .leading, spacing: 0) {
                     Toggle(isOn: $smartWidgetSuggestions) {
                         Label("Suggest widgets from my kitchen", systemImage: "sparkles")
                             .scaledFont(14, weight: .semibold)
                     }
-                    .tint(Color.stockedGold)
-                    .padding(14)
-                    .stockedPastelCard(radius: StockedUI.cornerRadiusLg)
+                    .foregroundStyle(session.themeTextColor)
+                    .tint(session.themeContrastAccent)
+                    .padding(.vertical, 10)
                     .onChange(of: smartWidgetSuggestions) { _, value in
                         UserDefaults.standard.set(value, forKey: "stocked.smartWidgetSuggestions_v1")
                     }
@@ -1394,68 +1413,81 @@ struct HomeView: View {
                         Text("Every widget is already on your Home screen.")
                             .scaledFont(14)
                             .foregroundStyle(session.themeSecondaryText)
-                            .padding(.top, 40)
+                            .padding(.vertical, 16)
                     } else {
                         ForEach(galleryWidgets, id: \.self) { widget in
+                            Divider()
                             Button {
                                 addWidget(widget)
                             } label: {
-                                HStack(spacing: 14) {
-                                    StockedKitchenArtwork(asset: widget.illustrationAsset)
-                                        .frame(width: 52, height: 48)
-                                        .accessibilityHidden(true)
+                                HStack(spacing: 10) {
+                                    if !dynamicTypeSize.isAccessibilitySize {
+                                        StockedKitchenArtwork(asset: widget.illustrationAsset)
+                                            .frame(width: 40, height: 40)
+                                            .accessibilityHidden(true)
+                                    }
                                     VStack(alignment: .leading, spacing: 3) {
-                                        HStack {
-                                            Text(widget.title)
-                                                .scaledFont(16, weight: .bold, design: .serif)
-                                                .foregroundStyle(session.themeTextColor)
-                                            if smartWidgetSuggestions && recommendedWidgets.contains(widget) {
-                                                Text("Suggested")
-                                                    .scaledFont(10, weight: .bold)
-                                                    .foregroundStyle(Color.stockedAccentInk)
-                                            }
+                                        Text(widget.title)
+                                            .scaledFont(16, weight: .bold, design: .serif)
+                                            .foregroundStyle(session.themeTextColor)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                        if smartWidgetSuggestions && recommendedWidgets.contains(widget) {
+                                            Text("Suggested")
+                                                .scaledFont(11, weight: .semibold)
+                                                .foregroundStyle(session.themeContrastAccent)
                                         }
                                         Text(widget.blurb)
                                             .scaledFont(12.5)
                                             .foregroundStyle(session.themeSecondaryText)
                                             .multilineTextAlignment(.leading)
-                                        HStack(spacing: 6) {
+                                            .fixedSize(horizontal: false, vertical: true)
+                                        StockedFlowLayout(spacing: 6, lineSpacing: 4) {
                                             ForEach(widget.allowedGridFootprints, id: \.self) { size in
                                                 Text(size.storageValue)
                                                     .scaledFont(10, weight: .semibold)
                                                     .padding(.horizontal, 7).padding(.vertical, 3)
-                                                    .background(Color.stockedGold.opacity(0.12))
+                                                    .foregroundStyle(session.themeTextColor)
+                                                    .background(session.themeTextColor.opacity(0.07))
                                                     .clipShape(Capsule())
                                             }
                                             Text(widget.densityPreview)
                                                 .scaledFont(10)
                                                 .foregroundStyle(session.themeSecondaryText)
+                                                .fixedSize(horizontal: false, vertical: true)
                                         }
                                     }
-                                    Spacer()
-                                    Image(systemName: "plus.circle.fill")
-                                        .scaledFont(22)
-                                        .foregroundStyle(Color.stockedAccentInk)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                                    Image(systemName: "plus.circle")
+                                        .scaledFont(20)
+                                        .foregroundStyle(session.themeContrastAccent)
+                                        .accessibilityHidden(true)
                                 }
-                                .padding(16)
-                                .stockedPastelCard(radius: StockedUI.cornerRadiusLg)
+                                .frame(minHeight: 44)
+                                .padding(.vertical, 8)
+                                .contentShape(Rectangle())
                             }
+                            .accessibilityHint("Adds this widget to Home")
                             .buttonStyle(.plain)
                         }
                     }
                 }
-                .padding(20)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .frame(maxWidth: layoutMetrics.readableContentWidth)
+                .frame(maxWidth: .infinity)
             }
-            .background(session.themeBgColor.ignoresSafeArea())
+            .background(session.themeCardColor.ignoresSafeArea())
             .navigationTitle("Add Widgets")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { activeHomeSheet = nil }
-                        .foregroundStyle(Color.stockedAccentInk)
+                        .foregroundStyle(session.themeContrastAccent)
                 }
             }
         }
+        .presentationBackground(session.themeCardColor)
         .environment(session)
     }
 
@@ -1579,94 +1611,85 @@ struct HomeView: View {
             .accessibilityHidden(true)
     }
 
-    private var widgetFreshness: some View {
-        Label("Updated now", systemImage: "clock")
-            .scaledFont(9.5, weight: .medium)
-            .foregroundStyle(widgetSecondaryText)
-            .accessibilityLabel("Last updated \(relative(widgetsLastUpdated))")
+    // Photo shortcuts keep the grid footprint and the existing actions. The
+    // caption grows with the text; the photo fills the measured cell behind it.
+    private func shortcutPhoto<Caption: View>(
+        _ widget: HomeWidget, showChevron: Bool = true,
+        @ViewBuilder caption: () -> Caption
+    ) -> some View {
+        let shape = RoundedRectangle(cornerRadius: StockedUI.cornerRadiusLg, style: .continuous)
+        let ink = colorSchemeContrast == .increased ? 0.88 : 0.70
+        return VStack(spacing: 0) {
+            Spacer(minLength: 42)
+            VStack(alignment: .leading, spacing: 4, content: caption)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .foregroundStyle(.white)
+                .padding(homeWidgetContentPadding)
+                .background {
+                    Color.black.opacity(ink)
+                        .overlay(alignment: .top) {
+                            LinearGradient(colors: [.clear, .black.opacity(ink)],
+                                           startPoint: .top, endPoint: .bottom)
+                                .frame(height: 34)
+                                .offset(y: -34)
+                        }
+                }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+        .background { StockedCoverPhoto(assetName: widget.shortcutPhotoAsset, alignment: .top) }
+        .overlay(alignment: .topTrailing) {
+            if showChevron {
+                Image(systemName: "chevron.forward")
+                    .font(.stockedSans(11, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 25, height: 25)
+                    .background(.black.opacity(0.68), in: Circle())
+                    .padding(8)
+                    .accessibilityHidden(true)
+                    .allowsHitTesting(false)
+            }
+        }
+        .clipShape(shape)
+        .contentShape(shape)
     }
 
-    // Compact stat card: big number + caption, gold icon chip, taps somewhere useful.
-    private func statWidget(_ widget: HomeWidget, value: String, sub: String, tint: Color, action: @escaping () -> Void) -> some View {
+    private func shortcutDetail(_ text: String) -> some View {
+        Text(text).scaledFont(12).fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func statWidget(_ widget: HomeWidget, value: String, sub: String,
+                            tint: Color, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            VStack(spacing: 5) {
-                widgetIllustration(widget, width: 64, height: 52)
-                Text(widget.title)
-                    .scaledFont(12.5, weight: .semibold)
-                    .foregroundStyle(widgetSecondaryText)
-                    .stockedAdaptiveLabel(maxLines: 3, alignment: .center)
+            shortcutPhoto(widget) {
+                Text(widget.title).scaledFont(15, weight: .semibold, design: .serif)
+                    .fixedSize(horizontal: false, vertical: true)
                 fittedWidgetValue(value, preferredSize: 24)
-                    .foregroundStyle(session.themeTextColor)
-                Text(sub)
-                    .scaledFont(12.5)
-                    .foregroundStyle(widgetSecondaryText)
-                    .stockedAdaptiveLabel(maxLines: 4, alignment: .center)
-                widgetFreshness
+                shortcutDetail(sub)
+                Label("Updated now", systemImage: "clock")
+                    .scaledFont(10, weight: .medium)
+                    .accessibilityLabel("Last updated \(relative(widgetsLastUpdated))")
                 if gridFootprint(for: widget).columns == 4 {
-                    Divider().overlay(Color.widgetDivider(dark, increasedContrast: colorSchemeContrast == .increased))
-                    Text(widget.expandedDetail)
-                        .scaledFont(11.5)
-                        .foregroundStyle(widgetSecondaryText)
-                        .stockedAdaptiveLabel(maxLines: 2, alignment: .center)
+                    shortcutDetail(widget.expandedDetail)
                 }
-            }
-            .padding(homeWidgetContentPadding)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-            .background(widgetBackground)
-            .overlay(alignment: .topTrailing) {
-                widgetAccessory(tint: tint).padding(7)
             }
         }
         .buttonStyle(StockedWidgetButtonStyle())
-        .stockedInteractiveSurface()
         .a11yRow("\(widget.title), \(value), \(sub)", hint: "Opens \(widget.title)")
     }
 
-    // Compact action shortcut: icon + title + caption, charcoal-tinted, single tap.
     private func actionWidget(_ widget: HomeWidget, tint: Color, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            VStack(spacing: 6) {
-                widgetIllustration(widget, width: 68, height: 54)
-                Text(widget.title)
-                    .scaledFont(15.5, weight: .bold, design: .serif)
-                    .foregroundStyle(session.themeTextColor)
-                    .stockedAdaptiveLabel(maxLines: 3, alignment: .center)
-                Text(widget.blurb)
-                    .scaledFont(12)
-                    .foregroundStyle(widgetSecondaryText)
-                    .stockedAdaptiveLabel(maxLines: 5, alignment: .center)
+            shortcutPhoto(widget) {
+                Text(widget.title).scaledFont(16, weight: .semibold, design: .serif)
+                    .fixedSize(horizontal: false, vertical: true)
+                shortcutDetail(widget.blurb)
                 if gridFootprint(for: widget).columns == 4 {
-                    Text(widget.expandedDetail)
-                        .scaledFont(11.5, weight: .medium)
-                        .foregroundStyle(widgetSecondaryText)
-                        .stockedAdaptiveLabel(maxLines: 2, alignment: .center)
+                    shortcutDetail(widget.expandedDetail)
                 }
-            }
-            .padding(homeWidgetContentPadding)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-            .background(widgetBackground)
-            .overlay(alignment: .topTrailing) {
-                widgetAccessory(tint: tint).padding(7)
             }
         }
         .buttonStyle(StockedWidgetButtonStyle())
-        .stockedInteractiveSurface()
         .a11yRow("\(widget.title). \(widget.blurb)", hint: "Opens \(widget.title)")
-    }
-
-    private func widgetIllustration(_ widget: HomeWidget, width: CGFloat, height: CGFloat) -> some View {
-        let footprint = gridFootprint(for: widget)
-        let widthFactor: CGFloat = footprint.columns == 2 ? 0.78 : 1
-        let textFactor: CGFloat = dynamicTypeSize.isAccessibilitySize ? 0.82 : 1
-        let targetWidth = min(widget.illustrationWidthRange.upperBound, max(
-            widget.illustrationWidthRange.lowerBound,
-            width * widthFactor * textFactor
-        ))
-        return adaptiveWidgetArtwork(
-            widget.illustrationAsset,
-            preferredWidth: targetWidth,
-            preferredHeight: height * (targetWidth / max(1, width))
-        )
     }
 
     private func adaptiveWidgetArtwork(
@@ -1760,7 +1783,7 @@ struct HomeView: View {
             }
             if picks.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("Nothing’s about to expire — add ingredients to discover meals.")
+                    Text("No fully matched meals to suggest yet.")
                         .scaledFont(13.5).foregroundStyle(widgetSecondaryText)
                     Button("Add ingredients") {
                         NotificationCenter.default.post(name: .stockedQuickAction, object: DrawerQuickAction.addItems)
@@ -1771,7 +1794,8 @@ struct HomeView: View {
                 }
             } else {
                 VStack(spacing: 8) {
-                    ForEach(picks, id: \.id) { r in
+                    ForEach(picks, id: \.recipe.id) { pick in
+                        let r = pick.recipe
                         HStack(spacing: 10) {
                             Image(systemName: "checkmark.circle.fill").scaledFont(13).foregroundStyle(Color.stockedSuccessInk)
                             Text(r.title.recipeDisplayTitle).scaledFont(14, weight: .medium).foregroundStyle(session.themeTextColor).fixedSize(horizontal: false, vertical: true)
@@ -1834,39 +1858,22 @@ struct HomeView: View {
         return Button {
             NotificationCenter.default.post(name: .stockedQuickAction, object: DrawerQuickAction.stats)
         } label: {
-            VStack(spacing: 5) {
-                widgetIllustration(.wasteSaved, width: 68, height: 54)
-                Text("Waste Tracker").scaledFont(12.5, weight: .semibold)
-                    .foregroundStyle(session.themeSecondaryText)
-                    .stockedAdaptiveLabel(maxLines: 3, alignment: .center)
-                Text("\(used) used · \(wasted) wasted")
-                    .scaledFont(17, weight: .bold, design: .serif)
-                    .foregroundStyle(session.themeTextColor)
-                    .stockedAdaptiveLabel(maxLines: 3, alignment: .center)
-                Text("last 30 days").scaledFont(11.5).foregroundStyle(session.themeSecondaryText)
+            shortcutPhoto(.wasteSaved) {
+                Text("Waste Tracker").scaledFont(15, weight: .semibold, design: .serif)
+                Text("\(used) used · \(wasted) wasted").scaledFont(16, weight: .bold, design: .serif)
+                    .fixedSize(horizontal: false, vertical: true)
+                shortcutDetail("Last 30 days")
             }
-            .padding(homeWidgetContentPadding)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(widgetBackground)
         }.buttonStyle(.plain)
     }
 
     // Preferred store shortcut.
     private var preferredStoreWidget: some View {
         Button { NotificationCenter.default.post(name: .stockedSwitchTab, object: StockedTab.grocery) } label: {
-            VStack(spacing: 6) {
-                widgetIllustration(.preferredStore, width: 68, height: 54)
-                Text("Preferred Store").scaledFont(12.5, weight: .semibold)
-                    .foregroundStyle(session.themeSecondaryText)
-                    .stockedAdaptiveLabel(maxLines: 3, alignment: .center)
-                Text(session.preferredStore.isEmpty ? "Not set" : session.preferredStore)
-                    .scaledFont(17, weight: .bold, design: .serif)
-                    .foregroundStyle(session.themeTextColor)
-                    .stockedAdaptiveLabel(maxLines: 4, alignment: .center)
+            shortcutPhoto(.preferredStore) {
+                Text("Preferred Store").scaledFont(15, weight: .semibold, design: .serif)
+                shortcutDetail(session.preferredStore.isEmpty ? "Not set" : session.preferredStore)
             }
-            .padding(homeWidgetContentPadding)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(widgetBackground)
         }.buttonStyle(.plain)
     }
 
@@ -1883,17 +1890,10 @@ struct HomeView: View {
             "Keep a running list: add it the moment you run low, not when you’re out."
         ]
         let idx = Calendar.current.ordinality(of: .day, in: .era, for: Date()).map { $0 % tips.count } ?? 0
-        return VStack(spacing: 10) {
-            widgetIllustration(.tipOfDay, width: 104, height: 82)
-            Text("Kitchen Tip").scaledFont(15, weight: .bold, design: .serif)
-                .foregroundStyle(session.themeTextColor)
-                .stockedAdaptiveLabel(maxLines: 3, alignment: .center)
-            Text(tips[idx]).scaledFont(14).foregroundStyle(session.themeSecondaryText)
-                .stockedAdaptiveLabel(maxLines: 8, alignment: .center)
+        return shortcutPhoto(.tipOfDay, showChevron: false) {
+            Text("Kitchen Tip").scaledFont(15, weight: .semibold, design: .serif)
+            shortcutDetail(tips[idx])
         }
-        .padding(homeWidgetContentPadding)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-        .background(widgetBackground)
     }
 
     // MARK: - Daily Brief card (mockup)
@@ -2177,7 +2177,7 @@ struct HomeView: View {
                     let urgent = store.urgentItems
                     let expiring = store.inventoryItems.filter { ($0.daysUntilExpiry ?? 999) <= KitchenThresholds.expiringSoonDays || $0.isExpired }
                     Log.app.notice("UseItSoon ViewAll tapped: urgentItems=\(urgent.count, privacy: .public) expiringList=\(expiring.count, privacy: .public) totalInventory=\(store.inventoryItems.count, privacy: .public)")
-                    goExpiringList = true
+                    activeHomeSheet = .expiry
                 } label: {
                     Text("View All").scaledFont(12.5, weight: .semibold)
                         .foregroundStyle(Color.stockedAccentInk)
@@ -2613,6 +2613,18 @@ enum HomeWidget: String, CaseIterable, Hashable, Codable {
         case .actionCenter, .whatsNew, .scanReceiptW, .scanBarcodeW,
              .quickUpdateW, .searchW, .tipOfDay:
             return "home_widget_tools"
+        }
+    }
+
+    var shortcutPhotoAsset: String {
+        switch self {
+        case .plannedMeals: return "cook_photo_later"
+        case .groceryCount, .shoppingList, .preferredStore, .nextRun, .stockLevel, .totalItems, .lowStock:
+            return "pantry_favorites"
+        case .expiringCount, .useItSoon, .wasteSaved: return "cook_photo_expiring"
+        case .mealsReady, .cookStreak, .cookNow, .discover, .readyToCook, .favorites:
+            return "cook_photo_now"
+        default: return "cook_photo_ingredient"
         }
     }
 
@@ -3177,5 +3189,174 @@ extension View {
     @ViewBuilder
     func `if`<Transform: View>(_ condition: Bool, transform: (Self) -> Transform) -> some View {
         if condition { transform(self) } else { self }
+    }
+}
+
+// Keep observation of the active cook and presentation state out of the Home
+// and tab navigation roots. Finishing a meal must not dismiss its plating flow.
+private struct StockedHomeNextAction: View {
+    @Environment(AppSession.self) private var session
+    @Environment(\.stockedLayout) private var layout
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.stockedGoHome) private var goHome
+    @Namespace private var recipeTransition
+    @State private var openRecipe: UserRecipe?
+    @State private var selectedPick: HomeReadyToCookPolicy.Pick?
+    @State private var dinnerSession: CookNowSession?
+    @State private var showingRecipe = false
+    @State private var resume: ResumeTarget?
+    let pick: HomeReadyToCookPolicy.Pick?
+
+    private enum ResumeTarget: Identifiable {
+        case saved(ActiveCookSessionSnapshot)
+        case legacy(AppSession.ActiveCookSession)
+
+        var id: String {
+            switch self {
+            case .saved(let cook): "saved-\(cook.id)"
+            case .legacy(let cook): "legacy-\(cook.id)"
+            }
+        }
+
+        var title: String {
+            switch self {
+            case .saved(let cook): cook.recipeTitle
+            case .legacy(let cook): cook.title
+            }
+        }
+
+        var detail: String {
+            switch self {
+            case .saved(let cook): cook.stepProgressLabel
+            case .legacy: "Continue your current meal"
+            }
+        }
+    }
+
+    private var resumable: ResumeTarget? {
+        let cooks = ActiveCookSessionStore.shared
+        if let cook = cooks.resumable { return .saved(cook) }
+        if cooks.current == nil, let cook = session.activeCook { return .legacy(cook) }
+        return nil
+    }
+
+    private var usesRecipeZoom: Bool {
+        UIDevice.current.userInterfaceIdiom == .phone && !reduceMotion
+    }
+
+    var body: some View {
+        // A non-transparent container keeps the destination registered even when
+        // the lead action changes. Use the same recipe branch during its push.
+        VStack(spacing: 0) {
+            if !showingRecipe, let resumable {
+                Button { resume = resumable } label: {
+                    actionLabel(
+                        eyebrow: "Resume cooking", title: resumable.title, detail: resumable.detail,
+                        artwork: nil, symbol: "play.fill"
+                    )
+                }
+                .buttonStyle(StockedWidgetButtonStyle())
+                .accessibilityIdentifier("home.resumeCooking")
+                .padding(.bottom, 16)
+            } else if let displayedPick = showingRecipe ? selectedPick : pick {
+                recipeButton(displayedPick).padding(.bottom, 16)
+            }
+        }
+        .navigationDestination(isPresented: $showingRecipe) {
+            if let openRecipe, let dinnerSession {
+                if usesRecipeZoom, let selectedPick {
+                    UserRecipeDetailView(recipe: openRecipe)
+                        .environment(dinnerSession)
+                        .navigationTransition(.zoom(sourceID: selectedPick.recipe.id, in: recipeTransition))
+                } else {
+                    UserRecipeDetailView(recipe: openRecipe)
+                        .environment(dinnerSession)
+                }
+            }
+        }
+        .fullScreenCover(item: $resume) { target in
+            NavigationStack {
+                Group {
+                    switch target {
+                    case .saved(let cook):
+                        CookingFlashcardView(recipeTitle: cook.recipeTitle,
+                            ingredients: cook.ingredients, steps: cook.steps, baseServings: cook.servings,
+                            sessionSubs: cook.substitutions, resume: cook)
+                    case .legacy(let cook):
+                        CookingFlashcardView(recipeTitle: cook.title, ingredients: cook.ingredients,
+                                             steps: cook.steps, baseServings: cook.servings)
+                    }
+                }
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Close") { resume = nil }
+                    }
+                }
+            }
+            .environment(session)
+            .environment(\.stockedGoHome, { resume = nil; goHome?() })
+        }
+    }
+
+    @ViewBuilder private func recipeButton(_ pick: HomeReadyToCookPolicy.Pick) -> some View {
+        let recipe = pick.recipe
+        let button = Button {
+            // This stages a working recipe for cooking, not a Vault favorite.
+            selectedPick = pick
+            openRecipe = session.guestStore.ensureSavedForCooking(recipe)
+            dinnerSession = CookNowSession(householdSize: session.guestStore.cookingProfile.householdSize)
+            showingRecipe = true
+        } label: {
+            let detail = pick.useSoonIngredient.map { "Uses \($0.displayNormalized) from your kitchen" }
+                ?? "Matches your logged stock"
+            actionLabel(eyebrow: "Dinner from your kitchen", title: recipe.title.recipeDisplayTitle,
+                        detail: detail, artwork: recipe, symbol: "arrow.right")
+        }
+        .buttonStyle(StockedWidgetButtonStyle())
+        .accessibilityIdentifier("home.readyDinner")
+        if usesRecipeZoom {
+            button.matchedTransitionSource(id: recipe.id, in: recipeTransition)
+        } else {
+            button
+        }
+    }
+
+    private func actionLabel(eyebrow: String, title: String, detail: String,
+                             artwork: UserRecipe?, symbol: String) -> some View {
+        let arrangement = layout.isAccessibilityText
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 9))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: 13))
+        return arrangement {
+            if let artwork, !layout.isAccessibilityText {
+                RecipeHeroImage(imageData: artwork.imageData, imageURL: artwork.imageURL,
+                                recipeName: artwork.title, height: 68)
+                    .frame(width: 68, height: 68)
+                    .clipShape(.rect(cornerRadius: StockedUI.cornerRadiusSm))
+                    .accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(eyebrow).font(.stockedSans(13, weight: .semibold))
+                    .foregroundStyle(session.themeSecondaryText)
+                Text(title).font(.stockedSerif(22, weight: .semibold, relativeTo: .title2))
+                    .foregroundStyle(session.themeTextColor)
+                Text(detail).font(.stockedSans(13, relativeTo: .subheadline))
+                    .foregroundStyle(session.themeSecondaryText)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Image(systemName: symbol)
+                .font(.stockedSystem(size: 17, weight: .semibold))
+                .foregroundStyle(session.themeTextColor)
+                .frame(width: 44, height: 44)
+                .stockedLift(Circle(), fill: session.themeButtonColor, elevation: .surface,
+                             dark: session.isDarkMode)
+                .accessibilityHidden(true)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .stockedPastelCard(fill: session.themeCardColor, radius: StockedUI.cornerRadiusLg,
+                           elevation: .featured)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
     }
 }

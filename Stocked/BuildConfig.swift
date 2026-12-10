@@ -17,31 +17,12 @@ import Foundation
 // from background/actor contexts (e.g. RecipeImageResolver) as well as the main actor.
 nonisolated enum BuildConfig {
 
-
     // MARK: - Version info
-    // Single source of truth = the app bundle (CFBundleVersion / CFBundleShortVersionString),
-    // which come from CURRENT_PROJECT_VERSION / MARKETING_VERSION in Build Settings.
-    // MARKETING_VERSION stays manual. QA schemes reserve a monotonically increasing build
-    // number without editing the open project, then stamp every built bundle before signing.
-    // The literals are
-    // fallbacks for SwiftUI previews / unit tests where the bundle keys may be absent.
-    static var buildNumber: Int {
-        Int(bundleString("CFBundleVersion") ?? "") ?? fallbackBuildNumber
-    }
-    static var version: String {
-        let v = bundleString("CFBundleShortVersionString") ?? ""
-        return v.isEmpty ? fallbackVersion : v
-    }
-    static var displayLabel: String { "Build \(buildNumber) · v\(version)" }
-    static var buildTag: String     { "Stocked_Build\(buildNumber)_v\(version)" }
-
-    // Fallbacks (keep in sync with Build Settings when you cut a release).
-    private static let fallbackBuildNumber = 90
-    private static let fallbackVersion     = "4.30"
-
-    static let changeCount   = 6
-    static let buildName     = "Build 90 - Safer saving, a faster one-step Add Item, a quicker grocery list with undo, honest loading and error messages, one clear place to cook with what you have, and clearer text, buttons and motion for accessibility."
-    static let buildDate     = "September 2026"
+    // Use the built app's metadata, never a separate display-only version or build.
+    static var buildNumber: Int { Int(bundleString("CFBundleVersion") ?? "") ?? 0 }
+    static var version: String { bundleString("CFBundleShortVersionString") ?? "—" }
+    static var displayLabel: String { "v\(version) · Build \(buildNumber)" }
+    static var buildTag: String { "Stocked_Build\(buildNumber)_v\(version)" }
 
     // MARK: - Environment detection
     nonisolated enum Environment: Sendable { case debug, staging, release }
@@ -98,6 +79,11 @@ nonisolated enum BuildConfig {
     /// a genuine Stocked install. Do not gate anything sensitive (user data, paid quota,
     /// admin routes) on it alone; real client attestation needs App Attest / DeviceCheck
     /// verified server-side by the Worker.
+    /// Keep disabled in shipped builds until the exact Worker route has passed release QA.
+    static var stockedHouseholdMobileV2: Bool {
+        bundleString("StockedHouseholdMobileV2") == "1"
+    }
+
     static var stockedWorkerKey: String {
         bundleString("StockedWorkerKey") ?? ""
     }
@@ -120,7 +106,7 @@ nonisolated enum BuildConfig {
     }
     /// Edamam Recipe Search free tier (no card). Add EdamamAppID + EdamamAppKey to
     /// Info.plist to enable; absent → the Edamam source simply no-ops.
-    static var edamamAppID: String  { bundleString("EdamamAppID")  ?? "" }
+    static var edamamAppID: String { bundleString("EdamamAppID")  ?? "" }
     static var edamamAppKey: String { bundleString("EdamamAppKey") ?? "" }
     // Tasty (BuzzFeed) via RapidAPI — free tier. Add to xcconfig: RAPIDAPI_KEY = your_key
     static var rapidAPIKey: String { bundleString("RapidAPIKey") ?? "" }
@@ -136,11 +122,11 @@ nonisolated enum BuildConfig {
     }
 
     // MARK: - Feature flags
-    static var enableMealPrep: Bool     { bundleBool("EnableMealPrep",     default: true)  }
+    static var enableMealPrep: Bool { bundleBool("EnableMealPrep",     default: true)  }
     static var enableStreakBadges: Bool { bundleBool("EnableStreakBadges",  default: true)  }
-    static var enableCloudKit: Bool     { bundleBool("EnableCloudKit",      default: false) }
-    static var verboseLogging: Bool     { bundleBool("VerboseLogging",      default: false) }
-    static var showDebugOverlay: Bool   { bundleBool("ShowDebugOverlay",    default: false) }
+    static var enableCloudKit: Bool { bundleBool("EnableCloudKit",      default: false) }
+    static var verboseLogging: Bool { bundleBool("VerboseLogging",      default: false) }
+    static var showDebugOverlay: Bool { bundleBool("ShowDebugOverlay",    default: false) }
 
     // MARK: - Logging helper
     static func log(_ message: String, file: String = #file, line: Int = #line) {

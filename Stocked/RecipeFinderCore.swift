@@ -1,6 +1,26 @@
 import Foundation
 
 /// Generation-gated loading state: cancelled or older queries cannot replace newer results.
+nonisolated struct FinderResultContext: Equatable, Sendable {
+    var filters: FinderFilters
+    var exclusions: Set<String>
+    var online: Bool
+    var recipeRevision: Int
+    var inventoryRevision: Int
+    var historyRevision: Int
+    var databaseVersion: UInt64
+    var catalogueRevision: UInt64
+}
+
+nonisolated struct FinderRequestIdentity: Equatable, Sendable {
+    var context: FinderResultContext
+    var limit: Int
+
+    func canReuseVisibleResults(from previous: Self?, force: Bool = false) -> Bool {
+        !force && previous?.context == context
+    }
+}
+
 nonisolated struct FinderRequestState: Equatable, Sendable {
     enum Phase: Equatable, Sendable { case idle, loading, ready, failed }
     private(set) var phase: Phase = .idle
@@ -14,6 +34,9 @@ nonisolated struct FinderRequestState: Equatable, Sendable {
     var isBlocking: Bool { phase == .loading && !hasPreview }
     func canReportCount(catalogueLoading: Bool, query: String) -> Bool {
         phase == .ready || (phase == .loading && hasPreview)
+    }
+    func canLoadMore(visibleCount: Int) -> Bool {
+        phase == .ready && visibleCount > 0 && visibleCount < count
     }
     mutating func begin() -> Int { generation &+= 1; count = 0; hasPreview = false; phase = .loading; return generation }
     /// Partial counts are useful, provided the UI merges stable identities rather
@@ -58,19 +81,54 @@ nonisolated enum FinderDuration {
 nonisolated enum FinderQuantityPool {
     struct Stock: Sendable { var family: String; var amount: Double }
     struct Need: Sendable { var family: String?; var amount: Double?; var matchingStock: [Int] }
-    static func coverage(stock: [Stock], needs: [Need]) -> (required: Int, have: Int, uncertain: Int) {
-        var remaining = stock.map { max(0, $0.amount) }, have = 0, uncertain = 0
-        for need in needs {
-            let candidates = need.matchingStock.filter { stock.indices.contains($0) && remaining[$0] > 0 }
-            guard !candidates.isEmpty else { continue }
-            guard let amount = need.amount, amount > 0, let family = need.family else { have += 1; uncertain += 1; continue }
+    enum Line: Equatable, Sendable {
+        case covered
+        case verifyQuantity
+        case missingUnmeasured
+        case shortfall(family: String, amount: Double)
+    }
+
+    /// The purchasing UI can use measured shortfalls only; verifyQuantity
+    /// deliberately cannot turn an unknown conversion into a grocery amount.
+    static func lineCoverage(stock: [Stock], needs: [Need]) -> [Line] {
+        var remaining = stock.map { $0.amount.isFinite ? max(0, $0.amount) : 0 }
+        return needs.map { need in
+            var seen = Set<Int>()
+            let candidates = need.matchingStock.filter {
+                stock.indices.contains($0) && remaining[$0] > 0 && seen.insert($0).inserted
+            }
+            guard let amount = need.amount, amount.isFinite, amount > 0,
+                  let family = need.family else {
+                return candidates.isEmpty ? .missingUnmeasured : .verifyQuantity
+            }
             let compatible = candidates.filter { stock[$0].family == family }
-            guard !compatible.isEmpty else { have += 1; uncertain += 1; continue }
             var required = amount
-            for index in compatible { let used = min(remaining[index], required); remaining[index] -= used; required -= used }
-            if required <= 0.0001 { have += 1 }
+            for index in compatible {
+                let used = min(remaining[index], required)
+                remaining[index] -= used
+                required -= used
+            }
+            if required <= 0.0001 && required < amount { return .covered }
+            if compatible.count != candidates.count { return .verifyQuantity }
+            return .shortfall(family: family, amount: required)
         }
-        return (needs.count, have, uncertain)
+    }
+
+    static func coverage(stock: [Stock], needs: [Need]) -> (required: Int, have: Int, uncertain: Int) {
+        summary(lineCoverage(stock: stock, needs: needs))
+    }
+
+    static func summary(_ lines: [Line]) -> (required: Int, have: Int, uncertain: Int) {
+        var have = 0
+        var uncertain = 0
+        for line in lines {
+            switch line {
+            case .covered: have += 1
+            case .verifyQuantity: have += 1; uncertain += 1
+            case .missingUnmeasured, .shortfall: break
+            }
+        }
+        return (lines.count, have, uncertain)
     }
 }
 
@@ -144,7 +202,7 @@ nonisolated enum FinderChoice: String, Codable, Sendable, CaseIterable, Identifi
     var icon: String { switch self {
     case .breakfast, .brunch: "sunrise"; case .lunch: "takeoutbag.and.cup.and.straw"
     case .dinner: "fork.knife"; case .snack: "carrot"; case .appetizer: "leaf"
-    case .sideDish: "bowl"; case .dessert: "birthday.cake"; case .drink: "cup.and.saucer"
+    case .sideDish: "fork.knife"; case .dessert: "birthday.cake"; case .drink: "cup.and.saucer"
     default: "checkmark"
     } }
 
@@ -264,6 +322,8 @@ nonisolated struct FinderRecord: Identifiable, Sendable {
     var have = 0
     var uncertain = 0
     var hasAllergenConflict = false
+    /// Matching unknown quantities contribute to discovery, but are not confirmed on hand.
+    var confirmedHave: Int { max(0, min(required, have) - uncertain) }
     var missing: Int { max(0, required - have) }
     var ready: Bool { required > 0 && missing == 0 && uncertain == 0 }
 }

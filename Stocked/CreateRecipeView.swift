@@ -43,8 +43,7 @@ struct CreateRecipeView: View {
     @State private var author = ""
     @State private var license = ""
     @State private var imageAttribution = ""
-    @State private var sharePortableRecipe = false
-    @State private var confirmPortablePublication = false
+    @State private var showContributionDraft = false
     @State private var saveValidationError: String?
 
     // ── NEW: autofill state ─────────────────────────────────────────────
@@ -78,7 +77,7 @@ struct CreateRecipeView: View {
                         if !sourceURL.isEmpty {
                             VStack(alignment: .leading, spacing: 8) {
                                 Text("From \(publisher)").font(.stocked(.headline))
-                                RecipeBrowserLink(url: sourceURL)
+                                if !forcePrivateSave { RecipeBrowserLink(url: sourceURL) }
                                 Text("Original source credited. Rights remain with the publisher.")
                                     .font(.stocked(.footnote)).foregroundStyle(session.themeSecondaryText)
                             }.padding(.bottom, 20)
@@ -90,20 +89,21 @@ struct CreateRecipeView: View {
                                 bigField("Recipe license, if supplied", text: $license)
                                 bigField("Photo credit", text: $imageAttribution)
                             }
-                            Text(forcePrivateSave
-                                 ? "Keep the creator’s credit and license with the recipe. Use changes returns to the import preview without saving."
-                                 : "Keep the creator’s credit and license with the recipe. The original imported file remains unchanged.")
+                            Text(onReviewed != nil
+                                 ? "Use changes returns to the import preview without saving."
+                                 : "Keep the creator’s credit and license. Saving keeps the recipe private to you and your household.")
                                 .font(.stocked(.footnote)).foregroundStyle(session.themeSecondaryText)
                                 .padding(.bottom, 12)
-                            if !forcePrivateSave {
-                                Toggle("Share with the Stocked recipe catalogue", isOn: $sharePortableRecipe)
-                                    .disabled(!hasPublicRecipeLinks)
+                        }
+
+                        if !forcePrivateSave && onReviewed == nil {
+                            formSection("Privacy") {
+                                Text("Saving keeps the recipe private to you and your household.")
+                                    .font(.stocked(.footnote)).foregroundStyle(session.themeSecondaryText)
+                                if RecipeContributionPolicy.reviewDraftEnabled {
+                                    Button("Review a contribution draft") { showContributionDraft = true }
+                                }
                             }
-                            Text(forcePrivateSave ? "This collection import saves privately for you and your household. It will not publish recipes publicly." : sharePortableRecipe
-                                 ? "Saving will publish the recipe, ingredients, instructions, image link and credits for other Stocked users. The original file and private notes stay private."
-                                 : "Save privately for you and your household. Public sharing is optional and needs an original website link and a web image link.")
-                                .font(.stocked(.footnote)).foregroundStyle(session.themeSecondaryText)
-                                .padding(.top, 6).padding(.bottom, 20)
                         }
 
                         if let prefill, !prefill.sourceURL.isEmpty {
@@ -362,7 +362,7 @@ struct CreateRecipeView: View {
             } // ZStack
             .navigationTitle("New Recipe")
             .navigationBarTitleDisplayMode(.inline)
-            .sheet(isPresented: $showOriginal) {
+            .stockedSheet(isPresented: $showOriginal) {
                 NavigationStack {
                     ScrollView {
                         Text(originalText)
@@ -413,7 +413,7 @@ struct CreateRecipeView: View {
                         }
                     }
                     Task { @MainActor in
-                        if let ai = await RecipeImportAI.structure(rawText: rawText, sourceURL: prefill.sourceURL) {
+                        if let ai = await RecipeImportAI.structure(rawText: rawText) {
                             applyAIRecipe(ai, source: prefillSource)
                         } else {
                             applyAutofill(from: prefill, sourceName: prefillSource)
@@ -431,30 +431,17 @@ struct CreateRecipeView: View {
                     Button("Cancel") { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(onReviewed == nil ? "Save" : "Use changes") {
-                        if portableSource != nil && sharePortableRecipe && hasPublicRecipeLinks {
-                            confirmPortablePublication = true
-                        } else {
-                            portableSource?.catalogueSharingApproved = false
-                            saveRecipe()
-                        }
+                    Button(onReviewed == nil ? "Save privately" : "Use changes") {
+                        saveRecipe()
                     }
                         .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                                   || (!canSaveWithoutImage && imageData == nil && imageURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
                 }
             }
-            .confirmationDialog("Publish this recipe to the Stocked catalogue?", isPresented: $confirmPortablePublication, titleVisibility: .visible) {
-                Button("Save and publish") {
-                    portableSource?.catalogueSharingApproved = true
-                    saveRecipe()
-                }
-                Button("Keep it private and save") {
-                    sharePortableRecipe = false; portableSource?.catalogueSharingApproved = false
-                    saveRecipe()
-                }
-                Button("Cancel", role: .cancel) { }
-            } message: {
-                Text("“\(title)” and its web image will be available to other Stocked users. Continue only if you have permission to share the recipe and image with the credits shown above. Private notes and the original imported document will not be published.")
+            .sheet(isPresented: $showContributionDraft) {
+                RecipeContributionDraftView(title: title, servings: servings,
+                    ingredients: ingredients.map { [$0.amount, $0.name].filter { !$0.isEmpty }.joined(separator: " ") },
+                    steps: instructions)
             }
             .alert("Recipe was not saved", isPresented: Binding(get: { saveValidationError != nil }, set: { if !$0 { saveValidationError = nil } })) {
                 Button("OK") { saveValidationError = nil }
@@ -584,10 +571,6 @@ struct CreateRecipeView: View {
         portableSource != nil && instructions.contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     }
 
-    private var hasPublicRecipeLinks: Bool {
-        RecipeBrowserPolicy.url(sourceURL) != nil && RecipeBrowserPolicy.url(imageURL) != nil
-    }
-
     private func saveRecipe() {
         guard !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         guard canSaveWithoutImage || imageData != nil || !imageURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
@@ -622,7 +605,7 @@ struct CreateRecipeView: View {
         recipe.sourceName = publisher.isEmpty ? nil : publisher
         recipe.categories = [classification.category]
         recipe.portableSource = portableSource
-        if forcePrivateSave { recipe.portableSource?.catalogueSharingApproved = false }
+        recipe.portableSource?.catalogueSharingApproved = false
         if var importedSource = recipe.portableSource {
             importedSource.originalSourceURL = sourceURL.isEmpty ? importedSource.originalSourceURL : sourceURL
             recipe.portableSource = importedSource

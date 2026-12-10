@@ -7,12 +7,16 @@ import SwiftUI
 // MARK: - Semantic theme colors
 extension AppSession {
     var accentColor:      Color { Color.appAccent(isDarkMode) }
-    var themeBgColor:     Color { Color.appBg(isDarkMode) }
+    var themeBgColor: Color {
+        Color.stockedSheetCanvas(light: lightTheme, dark: isDarkMode, variant: designVariant)
+    }
     /// Variants use their action fill (paired with ivory labels at existing call sites).
     var themeButtonColor: Color { variantPalette?.color(.fill) ?? Color.appButton(isDarkMode) }
     var themeTextColor:   Color { Color.appText(isDarkMode) }
     var themeSecondaryText: Color { Color.appSecondary(isDarkMode) }
-    var themeCardColor:   Color { Color.appSurface(isDarkMode) }
+    var themeCardColor: Color {
+        Color.stockedSheetSurface(light: lightTheme, dark: isDarkMode, variant: designVariant)
+    }
     var themeContrastAccent: Color { Color.contrastAccent(isDarkMode) }
     var themeTabColor:    Color { themeCardColor }
     var isAppleStockTheme: Bool { true }

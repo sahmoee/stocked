@@ -192,6 +192,26 @@ nonisolated struct PlanWeekReview: Sendable {
         return addedDates.count
     }
 
+    /// Confirmed "plan my week" suggestions become dated meals through the same guarded path as
+    /// repeat expansion: permission, revision baseline, validation and budget are all re-checked, and
+    /// `undoDates()` removes exactly these rows while they are still unchanged. They reach the active
+    /// week only through the existing week review.
+    func applySuggestions(_ meals: [ScheduledMeal], expectedRevision: UInt64) throws -> Int {
+        try authorize()
+        guard revision == expectedRevision else { throw Failure.changed }
+        guard !meals.isEmpty else { throw Failure.noAdditions }
+        let existing = Set(scheduledMeals.map(\.id))
+        guard meals.allSatisfy({ !existing.contains($0.id) }) else { throw Failure.changed }
+        for meal in meals { try PlanAheadCore.validate(meal) }
+        let next = scheduledMeals + meals
+        try checkBudget(next, old: scheduledMeals, count: 600, bytes: 256 * 1024)
+        scheduledMeals = next
+        let ids = Set(meals.map(\.id))
+        addedDates = scheduledMeals.filter { ids.contains($0.id) }
+        canUndoDates = !addedDates.isEmpty; flush()
+        return addedDates.count
+    }
+
     func weekReview(from source: [ScheduledMeal], active: [PlannedMeal]) async throws -> PlanWeekReview {
         guard currentSourceMatches(source) else { throw Failure.changed }
         let version = revision

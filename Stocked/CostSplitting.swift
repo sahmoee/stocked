@@ -188,6 +188,9 @@ struct CostSplittingView: View {
 
     var body: some View {
         List {
+            Section {
+                NavigationLink { TripListView() } label: { Label("Trips · split one run in one currency", systemImage: "suitcase") }
+            } footer: { Text("Trips are kept apart from this ledger and saved on this device only.") }
             Section("Who's splitting") {
                 ForEach(store.people, id: \.self) { Text($0) }
                     .onDelete { idx in store.people.remove(atOffsets: idx) }
@@ -255,7 +258,7 @@ struct CostSplittingView: View {
         .navigationTitle("Shared Costs")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .topBarTrailing) { Button { showAdd = true } label: { Image(systemName: "plus").accessibilityLabel("Add") } } }
-        .sheet(isPresented: $showAdd) { AddSharedExpenseSheet() }
+        .stockedSheet(isPresented: $showAdd) { AddSharedExpenseSheet() }
         .onAppear { store.seedPeopleIfEmpty(from: family.profiles.map(\.name)) }
     }
 

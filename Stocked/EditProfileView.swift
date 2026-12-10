@@ -76,8 +76,7 @@ struct EditProfileView: View {
             }
             .scrollContentBackground(.hidden)
             .background(session.themeBgColor.ignoresSafeArea())
-            .navigationTitle("Edit Profile")
-            .navigationBarTitleDisplayMode(.inline)
+            .stockedInlineTitle("Edit Profile")
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }

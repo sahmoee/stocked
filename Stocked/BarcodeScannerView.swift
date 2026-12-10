@@ -96,7 +96,7 @@ struct BarcodeScannerView: View {
                 // preview is full-size rather than a small box with empty space below.
             }
         }
-        .sheet(item: $activeSheet) { sheet in
+        .stockedSheet(item: $activeSheet) { sheet in
             switch sheet {
             case .confirm:
                 BarcodeConfirmSheet(
@@ -374,10 +374,13 @@ struct BarcodeScannerView: View {
             // get first chance so a previously scanned item can gain brand/label/nutrition data.
             let cachedName = BarcodeCache.shared.lookup(code)
 
-            // Waterfall: the Stocked Worker first (/barcodes/resolve — real product DBs,
-            // edge-cached 30d, no API keys on device), then the local device fallbacks
-            // (Open Food Facts → USDA branded foods) for offline/Worker-miss cases.
-            var product = await withTimeout(6) { await WorkerBarcodeResolver.resolve(code) }
+            // Resolve the canonical shared GTIN if loaded. On a miss, retain the
+            // existing provider waterfall and household-local corrections.
+            let fromSharedCatalog = await UnifiedCatalogRuntime.product(scannedBarcode: code)
+            var product = fromSharedCatalog
+            if product == nil {
+                product = await withTimeout(6) { await WorkerBarcodeResolver.resolve(code) }
+            }
             if product == nil {
                 product = await withTimeout(5) { await OpenFoodFactsClient.shared.lookup(barcode: code) }
             }
@@ -387,7 +390,7 @@ struct BarcodeScannerView: View {
                 }
             }
             if let p = product, !p.name.isEmpty {
-                let enriched = await RetailEnrichmentClient.reconcile(product: p)
+                let enriched = fromSharedCatalog != nil ? p : await RetailEnrichmentClient.reconcile(product: p)
                 resolvedName    = formatProductTitle(enriched.name, brand: enriched.brand)
                 // If this household previously corrected this product's name, honor that.
                 resolvedName    = UserCorrections.shared.apply(.productName, to: resolvedName)
@@ -401,7 +404,7 @@ struct BarcodeScannerView: View {
                     productCategories: enriched.categories?.split(separator: ",").map(String.init) ?? []
                 )
                 zone = decision.zone.rawValue
-                BarcodeCache.shared.save(code, name: resolvedName)         // #9 cache
+                if fromSharedCatalog == nil { BarcodeCache.shared.save(code, name: resolvedName) }
                 isLooking = false; activeSheet = .confirm; return
             }
             if let cachedName {
@@ -418,32 +421,8 @@ struct BarcodeScannerView: View {
                 BarcodeCache.shared.save(code, name: upcName)              // #9 cache
                 isLooking = false; activeSheet = .confirm; return
             }
-            // #10 — AI fallback: ask the Worker to identify the product from the barcode.
-            if let aiName = await withTimeout(8, work: { await self.lookupViaAI(code) }) {
-                resolvedName = aiName; resolvedProduct = nil
-                zone = ReceiptDatabase.shared.guessZone(for: aiName)
-                BarcodeCache.shared.save(code, name: aiName)
-                isLooking = false; activeSheet = .confirm; return
-            }
-            // Fallback — manual entry
+            // A barcode is an exact identifier; never guess a product from its digits.
             fallback(code)
-        }
-    }
-
-    /// #10 — last-resort product guess from a barcode via the Worker (Claude).
-    private func lookupViaAI(_ code: String) async -> String? {
-        do {
-            let response = try await StockedWorkerClient.completionResponse(
-                route: .barcode, payload: ["barcode": code], timeout: 8
-            )
-            let name = response.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !name.isEmpty, name.count <= 60,
-                  !FoodNameMatcher.anyPhrase(in: name, phrases: ["unknown", "cannot identify", "do not know", "don't know"])
-            else { return nil }
-            return name
-        } catch {
-            Log.net.debug("Barcode AI fallback failed: \(error.localizedDescription, privacy: .public)")
-            return nil
         }
     }
 
@@ -757,7 +736,7 @@ struct BarcodeConfirmSheet: View {
             }
         }
         .presentationDetents([.medium, .large]).presentationDragIndicator(.hidden)
-        .sheet(isPresented: $showExpiryScanner) {
+        .stockedSheet(isPresented: $showExpiryScanner) {
             ExpiryDateScanner { date in
                 scannedExpiry = date
                 showExpiryScanner = false

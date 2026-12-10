@@ -114,7 +114,7 @@ struct AsyncFoodImage: View {
 
     var body: some View {
         Group {
-            if let img = loadedImage {
+            if loadedContentID == contentID, let img = loadedImage {
                 Image(uiImage: img)
                     .resizable().scaledToFill()
                     .frame(width: size, height: size)

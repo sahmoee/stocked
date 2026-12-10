@@ -25,6 +25,7 @@ struct StockedShell<Content: View>: View {
     var trailingIcon2:  String?              // #245 — optional second top-right action
     var trailingLabel2: String
     var onTrailing2:    (() -> Void)?
+    var trailingMenu:   AnyView?
     var onRefresh:      (() async -> Void)?  // custom pull-to-refresh; nil = standard app refresh
     var content:        Content
     var canvasColor: Color?
@@ -47,6 +48,7 @@ struct StockedShell<Content: View>: View {
         trailingIcon2:  String? = nil,
         trailingLabel2: String = "",
         onTrailing2:    (() -> Void)? = nil,
+        trailingMenu:   AnyView? = nil,
         onRefresh:      (() async -> Void)? = nil,
         canvasColor: Color? = nil,
         @ViewBuilder content: () -> Content
@@ -61,6 +63,7 @@ struct StockedShell<Content: View>: View {
         self.trailingIcon2  = trailingIcon2
         self.trailingLabel2 = trailingLabel2
         self.onTrailing2    = onTrailing2
+        self.trailingMenu   = trailingMenu
         self.onRefresh      = onRefresh
         self.content        = content()
         self.canvasColor    = canvasColor
@@ -179,7 +182,9 @@ struct StockedShell<Content: View>: View {
             if let trailingIcon, let onTrailing {
                 headerAction(trailingIcon, label: trailingLabel, action: onTrailing)
             }
-            if let trailingIcon2, let onTrailing2 {
+            if let trailingMenu {
+                trailingMenu
+            } else if let trailingIcon2, let onTrailing2 {
                 headerAction(trailingIcon2, label: trailingLabel2, action: onTrailing2)
             }
             // Consistent root header: app-wide search and Settings are always in the same place,
@@ -205,7 +210,7 @@ struct StockedShell<Content: View>: View {
     private func headerAction(_ icon: String, label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: icon)
-                .font(.stockedSystem(size: 20, weight: .regular))
+                .font(.system(size: 20, weight: .regular))
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }

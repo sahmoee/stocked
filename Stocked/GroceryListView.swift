@@ -44,6 +44,8 @@ enum GrocerySheet: Identifiable {
     // RL-007 — flagged-duplicate review before checked items move into the pantry.
     case pantryReview(GroceryPantryReviewContext)
     case purchaseReview(PurchaseDupReviewContext)
+    case remindersExport
+    case communityPrices
     var id: String {
         switch self {
         case .storePicker: return "store-picker"
@@ -52,12 +54,15 @@ enum GrocerySheet: Identifiable {
         case .cookLater(let context): return "cook-later-\(context.id.uuidString)"
         case .pantryReview(let context): return "pantry-review-\(context.id.uuidString)"
         case .purchaseReview(let context): return "purchase-review-\(context.id.uuidString)"
+        case .remindersExport: return "reminders-export"
+        case .communityPrices: return "community-prices"
         }
     }
 }
 
 struct GroceryListView: View {
     @Environment(AppSession.self) var session
+    @Environment(\.quickMenuCallbacks) private var quickMenu
     @Environment(\.stockedMotion) private var motion
     @Environment(\.stockedLayout) private var layoutMetrics
     @State private var newItem      = ""
@@ -501,6 +506,8 @@ struct GroceryListView: View {
         StockedShell {
             VStack(alignment: .leading, spacing: 24) {
                 groceryHero
+                GroceryIntentReviewCard()
+                RestockReviewCard()
                 shoppingTripCard
                     .coachmarkAnchor("grocery.segments")
                 forThisWeekSection
@@ -515,10 +522,13 @@ struct GroceryListView: View {
             .padding(.horizontal, layoutMetrics.horizontalPadding)
             .padding(.bottom, 12)
         }
-        .sheet(item: $grocerySheet) { sheet in
+        .stockedSheet(item: $grocerySheet) { sheet in
             switch sheet {
             case .storePicker: quickStorePickerSheet
             case .share: ShareSheet(items: [shareText])
+            case .remindersExport: RemindersExportSheet().environment(session)
+            case .communityPrices:
+                NavigationStack { CommunityPricesView().environment(session) }
             case .scanList:
                 HandwrittenListScanner { lines in
                     var count = 0
@@ -589,7 +599,10 @@ struct GroceryListView: View {
             Button(groupByStore ? "Group by Aisle" : "Group by Store") { groupByStore.toggle() }
             Button("Shopping at \(session.preferredStore) — Change Store") { grocerySheet = .storePicker }
             Button("Share List") { prepareShare() }
-            Button("Scan a List") { grocerySheet = .scanList }
+            Button("Scan a Shopping List") { grocerySheet = .scanList }
+            Button("Scan a Receipt") { quickMenu.onScanReceipt() }
+            Button("Export to Reminders…") { grocerySheet = .remindersExport }
+            Button("Community Prices") { grocerySheet = .communityPrices }
             if store.groceryItems.contains(where: { $0.isChecked }) {
                 Button("Add Bought Items to Kitchen") {
                     beginPantryTransfer(store.groceryItems.filter(\.isChecked))
@@ -644,19 +657,28 @@ struct GroceryListView: View {
                 }
                 .frame(height: 7)
             }
-            Button {
-                showBought = false
-                selectedStore = "All Stores"
-                groupByStore = false
-                sortForShopping()
-                expandedSection = sections.first?.title
-                loopMessage = "Your list is arranged in shopping order"
-            } label: {
-                Text("Start Shopping")
+            if toBuyCount == 0 {
+                Label("Start Shopping", systemImage: "cart")
+                    .font(.stocked(.subheadline).weight(.semibold))
+                    .foregroundStyle(session.themeSecondaryText)
+                    .frame(maxWidth: .infinity, minHeight: layoutMetrics.minimumControlHeight)
+                    .padding(.horizontal, 12)
+                    .background(session.themeTextColor.opacity(0.055),
+                                in: RoundedRectangle(cornerRadius: layoutMetrics.controlCornerRadius))
+                    .accessibilityHint("Add an item to start shopping.")
+            } else {
+                Button {
+                    showBought = false
+                    selectedStore = "All Stores"
+                    groupByStore = false
+                    sortForShopping()
+                    expandedSection = sections.first?.title
+                    loopMessage = "Your list is arranged in shopping order"
+                } label: {
+                    Text("Start Shopping")
+                }
+                .stockedPrimary(fg: Color.selectedTabForeground(dark))
             }
-            .stockedPrimary(fg: Color.selectedTabForeground(dark))
-            .disabled(toBuyCount == 0)
-            .opacity(toBuyCount == 0 ? 0.5 : 1)
         }
         .padding(20)
         .background(session.themeCardColor,
@@ -859,7 +881,8 @@ struct GroceryListView: View {
                 .font(.stocked(.title3))
                 .foregroundStyle(session.accentColor)
                 .accessibilityHidden(true)
-            TextField("Add item…", text: $addFieldText)
+            TextField("Add item…", text: $addFieldText,
+                      prompt: Text("Add item…").foregroundColor(session.themeSecondaryText))
                 .textFieldStyle(.plain)
                 .font(.stocked(.body))
                 .foregroundStyle(text)

@@ -24,37 +24,55 @@ import SwiftUI
   var webUnavailable = false
   var limit = 30
   private var request: Task<Void, Never>?
-  private var completedKey: String?
-  private var requestedKey: String?
-  private var requestedFilters: FinderFilters?
+  private var completedRequest: FinderRequestIdentity?
+  private var requestedIdentity: FinderRequestIdentity?
   private var webCache: WebRecipeFetcher.DiscoveryBatch?
   private var webKey = ""
   private var webAt = Date.distantPast
+
+  var canLoadMore: Bool { requestState.canLoadMore(visibleCount: hits.count) }
+  var loadingMore: Bool {
+    guard working, !hits.isEmpty, let completedRequest, let requestedIdentity else { return false }
+    return completedRequest.context == requestedIdentity.context && completedRequest.limit < requestedIdentity.limit
+  }
+
+  func loadMore(store: GuestDataStore) {
+    guard canLoadMore else { return }
+    limit += 30
+    refresh(store: store)
+  }
 
   func refresh(store: GuestDataStore, force: Bool = false) {
     guard store.hasCompletedInitialHydration else {
       _ = requestState.begin()
       return
     }
-    let key =
-      "\(ConnectivityMonitor.isOnlineFlag)|\(store.recipeRevision)|\(store.inventoryRevision)|\(store.pastMealsRevision)|\(RecipeDatabaseManager.shared.recipesVersion)|\(RecipeDatabaseManager.shared.catalogueRevision)|\(limit)|\(store.cookingProfile.allergens.sorted())"
-    if !force, requestState.phase == .ready, completedKey == key, completedFilters == flow.filters { return }
-    if !force, working, requestedKey == key, requestedFilters == flow.filters { return }
+    let filters = flow.filters
+    let limit = limit
+    let allergens = store.cookingProfile.allergens
+    let online = ConnectivityMonitor.isOnlineFlag
+    let identity = FinderRequestIdentity(
+      context: FinderResultContext(
+        filters: filters, exclusions: Set(allergens), online: online,
+        recipeRevision: store.recipeRevision, inventoryRevision: store.inventoryRevision,
+        historyRevision: store.pastMealsRevision,
+        databaseVersion: RecipeDatabaseManager.shared.recipesVersion,
+        catalogueRevision: RecipeDatabaseManager.shared.catalogueRevision),
+      limit: limit)
+    if !force, requestState.phase == .ready, completedRequest == identity { return }
+    if !force, working, requestedIdentity == identity { return }
     request?.cancel()
-    if requestedFilters != flow.filters {
+    // Keep cards in place when paging the same results, but never merge older
+    // cards into a new eligibility context (e.g. new food exclusions).
+    if !identity.canReuseVisibleResults(from: requestedIdentity, force: force) {
       hits = []
       alternatives = []
     }
-    requestedKey = key
-    requestedFilters = flow.filters
+    requestedIdentity = identity
     let current = requestState.begin()
-    let filters = flow.filters
-    let limit = limit
     let saved = store.userRecipes
     let history = store.pastMeals
     let inventory = store.inventoryItems
-    let allergens = store.cookingProfile.allergens
-    let online = ConnectivityMonitor.isOnlineFlag
     webUnavailable = false
     catalogueUnavailable = false
     let now = Date()
@@ -116,8 +134,7 @@ import SwiftUI
           webKey = searchKey
           webAt = Date()
         }
-        completedKey = key
-        completedFilters = filters
+        completedRequest = identity
         QARecorder.shared.record(
           .success, screen: "Recipe Results", label: "Recipe search completed",
           detail:
@@ -166,7 +183,6 @@ import SwiftUI
     request = nil
     if working { requestState.cancel() }
   }
-  private var completedFilters: FinderFilters?
 }
 
 struct RecipeFinderView: View {
@@ -176,6 +192,8 @@ struct RecipeFinderView: View {
   @Environment(\.stockedLayout) private var layoutMetrics
   @Bindable var model: RecipeFinderSession
   @State private var showFilters = false
+  @State private var showUnifiedCatalog = false
+  @State private var showRecipeSitePicks = false
   @State private var showSort = false
   @State private var sortAfterFilters = false
   @State private var draftSort = FinderSort.bestMatch
@@ -194,6 +212,18 @@ struct RecipeFinderView: View {
   var body: some View {
     VStack(spacing: 0) {
       header
+      Button("Recipe Sites", systemImage: "book.pages") { showRecipeSitePicks = true }
+        .buttonStyle(.bordered)
+        .accessibilityHint("Browse picks from recipe publishers.")
+        .padding(.horizontal)
+        .padding(.bottom, 6)
+      if UnifiedCatalogRuntime.isAvailable {
+        Button("Browse shared recipes, brands and products", systemImage: "books.vertical") {
+          showUnifiedCatalog = true
+        }
+        .buttonStyle(.bordered)
+        .padding(.horizontal)
+      }
       OfflineBanner()
       ScrollView {
         VStack(alignment: .leading, spacing: 20) {
@@ -208,7 +238,7 @@ struct RecipeFinderView: View {
     }
     .stockedScreen()
     .toolbar(.hidden, for: .navigationBar)
-    .sheet(
+    .stockedSheet(
       isPresented: $showFilters,
       onDismiss: {
         logStep()
@@ -218,9 +248,16 @@ struct RecipeFinderView: View {
         }
       }
     ) { filterSheet }
-    .sheet(isPresented: $showSort, onDismiss: { logStep() }) { sortSheet }
-    .sheet(item: $preview, onDismiss: { logStep() }) { hit in
-      RecipeFinderPreview(hit: hit).environment(session)
+    .stockedSheet(isPresented: $showSort, onDismiss: { logStep() }) { sortSheet }
+    .stockedSheet(isPresented: $showUnifiedCatalog) { UnifiedCatalogView() }
+    .stockedSheet(isPresented: $showRecipeSitePicks) { RecipeSitePicksView() }
+    .stockedSheet(item: $preview, onDismiss: { logStep() }) { hit in
+      // Every recipe with directions opens in the native Stocked recipe page.
+      if hit.recipe.instructions.contains(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
+        StockedRecipeSheet(recipe: hit.recipe).environment(session)
+      } else {
+        RecipeFinderPreview(hit: hit).environment(session)
+      }
     }
     .alert("Clear your choices?", isPresented: $model.flow.needsClearConfirmation) {
       Button("Keep choices", role: .cancel) {}
@@ -525,11 +562,11 @@ struct RecipeFinderView: View {
               card(hit)
             }.buttonStyle(.plain)
         }
-        if model.canReportCount && model.hits.count < model.count {
-          primary("Load more recipes") {
-            model.limit += 30
-            model.refresh(store: session.guestStore)
-          }
+        if model.loadingMore {
+          ProgressView("Loading more recipes")
+            .frame(maxWidth: .infinity, minHeight: layoutMetrics.minimumControlHeight)
+        } else if model.canLoadMore {
+          primary("Load more recipes") { model.loadMore(store: session.guestStore) }
         }
       }
     }
@@ -564,9 +601,13 @@ struct RecipeFinderView: View {
         if let time = hit.record.totalMinutes { Label("\(time) min", systemImage: "clock") }
         if hit.recipe.isFavorited { Label("Saved", systemImage: "heart.fill") }
         if hit.record.required > 0 {
-          Text("You have \(hit.record.have) of \(hit.record.required) ingredients")
-          if hit.record.missing > 0 { Text("Missing \(hit.record.missing) ingredients") }
-          if hit.record.uncertain > 0 { Text("Check \(hit.record.uncertain) quantities") }
+          Text("Enough on hand for \(hit.record.confirmedHave) of \(hit.record.required) ingredients")
+          if hit.record.missing > 0 {
+            Text(hit.record.missing == 1 ? "1 ingredient short" : "\(hit.record.missing) ingredients short")
+          }
+          if hit.record.uncertain > 0 {
+            Text(hit.record.uncertain == 1 ? "Check 1 quantity" : "Check \(hit.record.uncertain) quantities")
+          }
         }
       }.font(.stocked(.caption)).padding(RecipeCardStyle.padding).frame(
         maxWidth: .infinity, alignment: .leading)

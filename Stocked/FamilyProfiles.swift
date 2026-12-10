@@ -134,7 +134,7 @@ struct FamilyProfilesView: View {
         .stockedScreen()
         .navigationTitle("Family")
         .navigationBarTitleDisplayMode(.inline)
-        .sheet(item: $editing) { p in EaterEditor(profile: p) }
+        .stockedSheet(item: $editing) { p in EaterEditor(profile: p) }
     }
 
     private func row(_ p: EaterProfile) -> some View {

@@ -6,6 +6,7 @@ import Combine
 struct LoginView: View {
     @Environment(AppSession.self) var session
     @Environment(\.openURL) private var openURL
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.stockedLayout) private var layoutMetrics
     @State private var name      = ""
     @State private var animateIn = false
@@ -23,10 +24,11 @@ struct LoginView: View {
                 // Logo
                 VStack(spacing: 10) {
                     StockedWordmark(size: 52)
-                    Text("Kitchen Peace of Mind")
+                    Text("Find meals you can make with what you have")
                         .scaledFont(14, weight: .light, design: .serif)
                         .foregroundStyle(session.themeSecondaryText)
-                        .tracking(1.4)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 32)
                 }
                 .opacity(animateIn ? 1 : 0).offset(y: animateIn ? 0 : 16)
                 .padding(.bottom, 24)
@@ -44,7 +46,7 @@ struct LoginView: View {
                                 handleAppleSignIn(result)
                             }
                         )
-                        .signInWithAppleButtonStyle(.black)
+                        .signInWithAppleButtonStyle(session.isDarkMode ? .whiteOutline : .black)
                         .allowsHitTesting(true)
                     }
                     .clipShape(RoundedRectangle(cornerRadius: 27))
@@ -55,31 +57,32 @@ struct LoginView: View {
 
                 // Divider
                 HStack {
-                    Rectangle().fill(Color.stockedCharcoal.opacity(0.18)).frame(height: 1)
+                    Rectangle().fill(session.themeSecondaryText.opacity(0.30)).frame(height: 1)
                     Text("or").scaledFont(13).foregroundStyle(session.themeSecondaryText).padding(.horizontal, 12)
-                    Rectangle().fill(Color.stockedCharcoal.opacity(0.18)).frame(height: 1)
+                    Rectangle().fill(session.themeSecondaryText.opacity(0.30)).frame(height: 1)
                 }
                 .padding(.horizontal, 32).padding(.bottom, 16)
                 .opacity(animateIn ? 1 : 0)
 
-                // Name field
-                VStack(spacing: 6) {
-                    HStack {
-                        Text("Name")
-                            .scaledFont(16)
-                            .foregroundStyle(session.themeTextColor)
-                            .frame(width: 60, alignment: .leading)
-                        TextField("What should we call you?", text: $name)
-                    .foregroundStyle(session.themeTextColor)
-                            .scaledFont(16)
-                            .foregroundStyle(session.themeTextColor)
-                            .autocorrectionDisabled()
-                    }
-                    .padding(.horizontal, 32)
-                    Rectangle().fill(Color.stockedCharcoal.opacity(0.18)).frame(height: 1).padding(.horizontal, 32)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Name")
+                        .scaledFont(13, weight: .semibold)
+                        .foregroundStyle(session.themeTextColor)
+                        .accessibilityHidden(true)
+                    TextField("Your name", text: $name)
+                        .scaledFont(16)
+                        .foregroundStyle(session.themeTextColor)
+                        .textContentType(.givenName)
+                        .autocorrectionDisabled()
+                        .accessibilityLabel("Name")
+                        .accessibilityIdentifier("stocked.login.name")
+                        .frame(minHeight: layoutMetrics.minimumControlHeight)
+                    Rectangle().fill(session.themeSecondaryText.opacity(0.30)).frame(height: 1)
+                        .accessibilityHidden(true)
                 }
+                .padding(.horizontal, 32)
                 .opacity(animateIn ? 1 : 0)
-                .padding(.bottom, 28)
+                .padding(.bottom, 20)
 
                 // Guest path — requires a name. This and Sign in with Apple are the ONLY two
                 // ways past this screen; the old "Continue without a name" bypass is removed.
@@ -88,10 +91,10 @@ struct LoginView: View {
                 } label: {
                     Text("Continue as Guest")
                         .scaledFont(16, weight: .semibold)
-                        .foregroundStyle(session.themeTextColor.opacity(trimmedName.isEmpty ? 0.45 : 1))
+                        .foregroundStyle(trimmedName.isEmpty ? session.themeSecondaryText : Color.stockedWhite)
                         .frame(maxWidth: .infinity, minHeight: layoutMetrics.minimumControlHeight)
                         .padding(.vertical, 10)
-                        .background(Color.stockedGold.opacity(trimmedName.isEmpty ? 0.45 : 1))
+                        .background(trimmedName.isEmpty ? session.themeCardColor : Color.stockedCharcoal)
                         .clipShape(Capsule())
                 }
                 .disabled(trimmedName.isEmpty)
@@ -99,7 +102,7 @@ struct LoginView: View {
                 .opacity(animateIn ? 1 : 0)
                 .padding(.bottom, 10)
 
-                Text("Sign in with Apple, or continue as a guest with your name.")
+                Text("Guest mode keeps your kitchen on this device.")
                     .scaledFont(12)
                     .foregroundStyle(session.themeSecondaryText)
                     .multilineTextAlignment(.center)
@@ -122,7 +125,6 @@ struct LoginView: View {
                 .tint(session.themeTextColor.opacity(0.5))
                 .padding(.top, 10)
                 .opacity(animateIn ? 1 : 0)
-
             }
             .padding(.vertical, 24)
             .frame(maxWidth: 480)
@@ -131,17 +133,17 @@ struct LoginView: View {
             .scrollBounceBehavior(.basedOnSize)
         }
         .onAppear {
-            withAnimation(.easeOut(duration: 0.6).delay(0.1)) { animateIn = true }
+            if reduceMotion { animateIn = true }
+            else { withAnimation(.easeOut(duration: 0.22)) { animateIn = true } }
         }
-        .alert("Keep your existing data?", isPresented: migrationBinding) {
-            Button("Keep It") { session.resolveSignInMigration(keepGuestData: true) }
-            Button("Start Fresh", role: .destructive) {
+        .alert("Keep your saved kitchen?", isPresented: migrationBinding) {
+            Button("Keep Saved Items") { session.resolveSignInMigration(keepGuestData: true) }
+            Button("Start Empty", role: .destructive) {
                 session.resolveSignInMigration(keepGuestData: false)
             }
         } message: {
-            Text("You had items saved before signing in. Keep them in your account, or start fresh with a clean kitchen?")
+            Text("Bring the items you saved as a guest into your account, or start with an empty kitchen.")
         }
-
     }
 
     // Two-way binding so the alert can dismiss itself; writing false clears the pending flag

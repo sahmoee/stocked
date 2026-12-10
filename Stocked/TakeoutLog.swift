@@ -274,7 +274,7 @@ struct TakeoutLogView: View {
         .navigationTitle("Eating Out")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .topBarTrailing) { Button { showAdd = true } label: { Image(systemName: "plus").accessibilityLabel("Add") } } }
-        .sheet(isPresented: $showAdd) { AddTakeoutSheet() }
+        .stockedSheet(isPresented: $showAdd) { AddTakeoutSheet() }
     }
 
     private func stat(_ label: String, _ value: String) -> some View {

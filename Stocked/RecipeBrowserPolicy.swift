@@ -137,12 +137,27 @@ nonisolated struct RecipePageLoadError: Error, Sendable { let message: String }
 /// Validate each redirect before URLSession follows it, not merely the final URL.
 /// This still does not claim to prevent DNS rebinding or bypass publisher access.
 nonisolated final class RecipePageRedirectGuard: NSObject, URLSessionTaskDelegate, Sendable {
+  private let publisherHost: String?
+
+  init(publisherHost: String? = nil) {
+    self.publisherHost = publisherHost
+  }
+
+  nonisolated static func canonicalPublisherHost(_ host: String?) -> String? {
+    guard let host = host?.lowercased() else { return nil }
+    return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+  }
+
   func urlSession(
     _ session: URLSession, task: URLSessionTask,
     willPerformHTTPRedirection response: HTTPURLResponse,
     newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void
   ) {
     guard let url = request.url, let safe = RecipeBrowserPolicy.url(url.absoluteString) else {
+      completionHandler(nil)
+      return
+    }
+    if let publisherHost, (safe.scheme != "https" || (safe.port != nil && safe.port != 443) || Self.canonicalPublisherHost(safe.host) != publisherHost) {
       completionHandler(nil)
       return
     }

@@ -17,6 +17,25 @@ nonisolated enum KitchenWatch {
     struct Inventory: Codable, Identifiable, Equatable, Sendable {
         var id: UUID; var name: String; var quantity: Int; var location: String; var expiry: Date?; var low: Bool; var revision: Double
     }
+    struct ExpiryGlance: Codable, Equatable, Sendable {
+        static let limit = 8
+        struct Item: Codable, Identifiable, Equatable, Sendable {
+            var id: UUID; var name: String; var location: String; var expiry: Date
+        }
+        var items: [Item]
+        var total: Int
+
+        var isValid: Bool {
+            items.count <= Self.limit && total >= items.count
+                && (total == 0 || !items.isEmpty)
+                && Set(items.map(\.id)).count == items.count
+                && items.allSatisfy {
+                    !$0.name.isEmpty && $0.name.count <= 160 && $0.location.count <= 32
+                        && $0.expiry.timeIntervalSince1970.isFinite
+                        && abs($0.expiry.timeIntervalSince1970) <= 40_000_000_000
+                }
+        }
+    }
     struct Recipe: Codable, Identifiable, Equatable, Sendable {
         var id: UUID; var title: String; var time: String; var servings: Int; var favorite: Bool; var generated: Bool
     }
@@ -38,6 +57,8 @@ nonisolated enum KitchenWatch {
         var preferredStore: String = ""
         /// Additive paired-phone appearance. Old snapshots omit it; unknown values use Current.
         var designVariant: String? = nil
+        /// Full-kitchen preview, independent of the requested inventory page; absent on older phones.
+        var expiryGlance: ExpiryGlance? = nil
         var variantAccentHex: UInt32? {
             switch designVariant {
             case "pantryJournal": return 0xA9C79F
@@ -59,6 +80,7 @@ nonisolated enum KitchenWatch {
         var isValid: Bool {
             Self.validDate(date) && grocery.count <= 160 && inventory.count <= 120
                 && recipes.count <= 40 && meals.count <= 40 && permissions.count <= 12 && totals.count == 4
+                && (expiryGlance == nil || (enabled && expiryGlance!.isValid))
                 && (designVariant?.count ?? 0) <= 64 && totals.allSatisfy { $0 >= 0 } && preferredStore.count <= 80 && notice.count <= 300
                 && offsets.count <= 4 && offsets.allSatisfy { ["grocery", "inventory", "recipes", "meals"].contains($0.key) && (0...(Int.max - 160)).contains($0.value) }
                 && queries.count <= 4 && queries.allSatisfy { ["grocery", "inventory", "recipes", "meals"].contains($0.key) && $0.value.count <= 80 }
@@ -242,5 +264,22 @@ nonisolated enum KitchenWatchDisk {
         let data = try JSONEncoder().encode(value)
         guard data.count <= limit else { throw KitchenWatch.Failure.tooLarge }
         try data.write(to: url(name, directory: directory), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+}
+
+/// Persisted Watch timer fields remain compatible with version 1 data.
+nonisolated struct KitchenWatchTimerState: Codable, Equatable, Sendable {
+    var id = UUID()
+    var title = "Kitchen timer"
+    var duration: Double = 300
+    var deadline: Date?
+    var paused: Double = 300
+
+    func resumed(at now: Date) -> Self? {
+        guard deadline == nil, paused > 0, paused <= 86400 else { return nil }
+        // Keep the original duration for Reset. A new notification ID isolates a queued
+        // callback from the instance that was paused.
+        return Self(title: KitchenWatch.text(title, limit: 100), duration: duration,
+                    deadline: now.addingTimeInterval(paused), paused: paused)
     }
 }

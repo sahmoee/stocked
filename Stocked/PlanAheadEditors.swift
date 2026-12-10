@@ -46,7 +46,7 @@ struct PlanTemplateEditor: View {
                 Label("Add a meal", systemImage: "plus.circle").frame(maxWidth: .infinity, minHeight: 44)
             }.buttonStyle(.bordered).disabled(draft.entries.count >= PlanAheadCore.maximumTemplateEntries)
         }
-        .sheet(item: $editingEntry) { entry in
+        .stockedSheet(item: $editingEntry) { entry in
             PlanTemplateEntryEditor(entry: entry) { updated in
                 var proposed = draft
                 if let index = proposed.entries.firstIndex(where: { $0.id == updated.id }) {
@@ -171,7 +171,7 @@ struct ScheduledMealEditor: View {
                     .font(.stocked(.footnote)).foregroundStyle(session.themeSecondaryText)
             }
         }
-        .sheet(isPresented: $showingRecipes) {
+        .stockedSheet(isPresented: $showingRecipes) {
             PlanSavedRecipePicker { recipe in
                 draft.title = recipe.title; draft.servings = recipe.servings; draft.recipeID = recipe.id
                 ingredientsText = PlanEditorIngredients.from(recipe).joined(separator: "\n")
@@ -213,7 +213,7 @@ private struct PlanTemplateEntryEditor: View {
             PlanMealFields(title: $draft.title, mealType: $draft.mealType, servings: $draft.servings,
                            ingredientsText: $ingredientsText) { showingRecipes = true }
         }
-        .sheet(isPresented: $showingRecipes) {
+        .stockedSheet(isPresented: $showingRecipes) {
             PlanSavedRecipePicker { recipe in
                 draft.title = recipe.title; draft.servings = recipe.servings; draft.recipeID = recipe.id
                 ingredientsText = PlanEditorIngredients.from(recipe).joined(separator: "\n")

@@ -5,6 +5,8 @@ import Foundation
 nonisolated enum StockedServiceError: Error, Sendable, Equatable, LocalizedError {
     case notConfigured(String)
     case offline
+    case cloudAIDisabled
+    case workerSessionUnavailable
     case invalidRequest(String)
     case transport(String)
     case httpStatus(Int, String?)
@@ -19,6 +21,8 @@ nonisolated enum StockedServiceError: Error, Sendable, Equatable, LocalizedError
         switch self {
         case .notConfigured(let service): return "\(service) is not configured."
         case .offline: return "You're offline."
+        case .cloudAIDisabled: return "Cloud AI requires your own supported connection. It is unavailable in this build."
+        case .workerSessionUnavailable: return "Couldn't start a secure Cloud AI session. Try again later."
         case .invalidRequest(let detail): return detail
         case .transport(let detail): return detail
         case .httpStatus(let code, let detail):

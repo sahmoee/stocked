@@ -47,14 +47,14 @@ struct WeekMealPlannerView: View {
             .padding(.top, 8)
         }
         // #11 — close the loop between "I cooked this" and what's actually left in the pantry.
-        .sheet(item: $cookedMeal) { meal in
+        .stockedSheet(item: $cookedMeal) { meal in
             CookCompletionSheet(meal: meal)
         }
-        .sheet(isPresented: $showPlanTools) {
+        .stockedSheet(isPresented: $showPlanTools) {
             MealPlanToolsView(meals: Binding(get: { session.guestStore.plannedMeals },
                                             set: { session.guestStore.plannedMeals = $0 }))
         }
-        .sheet(isPresented: $showPlanAhead) { PlanAheadView().environment(session) }
+        .stockedSheet(isPresented: $showPlanAhead) { PlanAheadView().environment(session) }
     }
 
     private func meals(on day: Int) -> [PlannedMeal] {

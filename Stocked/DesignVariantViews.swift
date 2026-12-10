@@ -145,7 +145,6 @@ struct StockedVariantHome: View {
     @Environment(AppSession.self) private var session
     @Environment(\.stockedLayout) private var layout
     var metrics: KitchenMetrics
-    var readyPicks: [UserRecipe]
     var onExpiring: () -> Void
     var onLowStock: () -> Void
     var onRecipes: () -> Void
@@ -401,92 +400,8 @@ struct StockedVariantHome: View {
         return Array(rows.prefix(limit))
     }
 
-    // MARK: On the table tonight — recipe/meal emphasis.
-
+    // Browse is a secondary path; Home's lead action owns the dinner pick.
     private var tonightSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            StockedVariantSectionHeader(title: "On the table tonight",
-                                        actionTitle: metrics.mealsReady > 0 ? "See \(metrics.mealsReady) meals" : "Find a meal",
-                                        action: onRecipes)
-            if let recipe = readyPicks.first {
-                NavigationLink { UserRecipeDetailView(recipe: recipe) } label: {
-                    recipeCard(recipe)
-                }
-                .buttonStyle(StockedWidgetButtonStyle())
-            } else {
-                Button(action: onRecipes) {
-                    HStack(spacing: 12) {
-                        Image(systemName: "fork.knife")
-                            .font(.stockedSystem(size: 20))
-                            .foregroundStyle(session.accentColor)
-                            .frame(width: 44, height: 44)
-                            .background(session.variantPalette?.color(.soft) ?? StockedPastel.oat(session.isDarkMode),
-                                        in: RoundedRectangle(cornerRadius: StockedUI.cornerRadiusSm))
-                            .accessibilityHidden(true)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("Cook with what you have")
-                                .font(.stockedSerif(18, weight: .semibold, relativeTo: .headline))
-                            Text("See meals ready from your kitchen.")
-                                .font(.stockedSans(13, relativeTo: .subheadline))
-                                .foregroundStyle(session.themeSecondaryText)
-                        }
-                        .foregroundStyle(session.themeTextColor)
-                        .fixedSize(horizontal: false, vertical: true)
-                        Spacer(minLength: 0)
-                    }
-                    .padding(14)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .stockedPastelCard()
-                }
-                .buttonStyle(StockedWidgetButtonStyle())
-            }
-        }
-    }
-
-    private func recipeCard(_ recipe: UserRecipe) -> some View {
-        let sideBySide = variant == .kitchenStandard && !layout.isAccessibilityText
-        let image = RecipeHeroImage(imageData: recipe.imageData, imageURL: recipe.imageURL,
-                                    recipeName: recipe.title,
-                                    height: variant == .eveningTable ? 180 : (sideBySide ? 132 : 128))
-            .accessibilityHidden(true)
-        let text = VStack(alignment: .leading, spacing: 6) {
-            StockedVariantEyebrow(text: "Uses what you have")
-            Text(recipe.title.recipeDisplayTitle)
-                .font(.stockedSerif(variant == .eveningTable ? 26 : 21, weight: variant == .kitchenStandard ? .semibold : .regular,
-                                    relativeTo: .title2))
-                .foregroundStyle(session.themeTextColor)
-                .fixedSize(horizontal: false, vertical: true)
-            if let meta = recipeMeta(recipe) {
-                Text(meta)
-                    .font(.stockedSans(13, relativeTo: .subheadline))
-                    .foregroundStyle(session.themeSecondaryText)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(14)
-
-        return Group {
-            if sideBySide {
-                HStack(spacing: 0) {
-                    image.frame(width: 104).clipped()
-                    text
-                }
-            } else {
-                VStack(spacing: 0) {
-                    image.frame(maxWidth: .infinity).clipped()
-                    text
-                }
-            }
-        }
-        .stockedPastelCard()
-        .accessibilityElement(children: .combine)
-        .accessibilityHint("Opens the recipe")
-    }
-
-    private func recipeMeta(_ recipe: UserRecipe) -> String? {
-        var parts: [String] = []
-        if !recipe.cookTime.isEmpty { parts.append(recipe.cookTime) }
-        if recipe.servings > 0 { parts.append(recipe.servings == 1 ? "1 serving" : "\(recipe.servings) servings") }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+        StockedVariantSectionHeader(title: "Explore meals", actionTitle: "Browse meals", action: onRecipes)
     }
 }

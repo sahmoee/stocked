@@ -41,7 +41,7 @@ struct CommunityPriceWatchesView: View {
         }
         .background(session.themeBgColor.ignoresSafeArea()).tint(session.themeButtonColor)
         .navigationTitle("Saved price checks").navigationBarTitleDisplayMode(.inline)
-        .sheet(item: $edit) { request in
+        .stockedSheet(item: $edit) { request in
             CommunityPriceWatchEditor(value: request.value) { try store.save($0, baseline: request.baseline) }.environment(session)
         }
         .confirmationDialog("Remove this saved price check?", isPresented: Binding(get: { removal != nil }, set: { if !$0 { removal = nil } }), titleVisibility: .visible) {

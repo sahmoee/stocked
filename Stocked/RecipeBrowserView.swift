@@ -416,7 +416,7 @@ struct RecipeBrowserView: View {
       } message: {
         Text("You’ve already saved this source recipe. Your saved version won’t be overwritten.")
       }
-      .sheet(item: $draft, onDismiss: { if imported != nil { showImported = true } }) { value in
+      .stockedSheet(item: $draft, onDismiss: { if imported != nil { showImported = true } }) { value in
         CreateRecipeView(
           prefill: value.form, prefillSource: value.source, allowAIStructuring: false,
           onSaved: {
@@ -700,7 +700,7 @@ struct RecipeBrowserLink: View {
       } label: {
         Label(title, systemImage: "safari").frame(minHeight: 44)
       }
-      .sheet(isPresented: $showing) { RecipeBrowserView(initialURL: target) }
+      .stockedSheet(isPresented: $showing) { RecipeBrowserView(initialURL: target) }
     }
   }
 }

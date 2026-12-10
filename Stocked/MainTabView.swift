@@ -74,7 +74,7 @@ struct MainTabView: View {
         }
     }
 
-    func navigate(to tab: StockedTab) {
+    func navigate(to tab: StockedTab, popOnReselect: Bool = true) {
         motion.animate(.standard, intent: .spatial) {
             showDrawer   = false
             showBrief    = false
@@ -91,7 +91,7 @@ struct MainTabView: View {
         if selected == tab {
             // One accepted re-tap still pops to root. Additional taps during the stack
             // transition are ignored so they cannot queue multiple full-tree rebuilds.
-            guard rootPopGate.shouldAccept() else { return }
+            guard popOnReselect, rootPopGate.shouldAccept() else { return }
             rootPopID[tab] = UUID()   // iPhone: .id rebuild pops the current tab to root
             NotificationCenter.default.post(name: .stockedPopToRoot, object: nil)   // iPad path
             return
@@ -116,12 +116,19 @@ struct MainTabView: View {
     // the crash when opening Scan Receipt from the drawer.
     func performDrawerQuickAction(_ action: DrawerQuickAction) {
         motion.animate(.standard, intent: .spatial) { showDrawer = false }
+        // The drawer is an in-tree overlay, not a UIKit presentation that must
+        // finish dismissing. Route Settings at the stable root immediately.
+        if case .settings = action {
+            showSettingsSheet = true
+            return
+        }
         Task { @MainActor in
             if motion.permitsSpatialMotion {
                 try? await Task.sleep(nanoseconds: 320_000_000)
             }
             guard !Task.isCancelled else { return }
             switch action {
+            case .settings: break // handled above without delayed navigation
             case .scanReceipt: showReceipt   = true
             case .scanBarcode: showBarcode   = true
             case .quickUpdate: activeDrawerSheet = .quickUpdate
@@ -160,6 +167,7 @@ struct MainTabView: View {
         var id: Int { rawValue }
     }
     @State private var activeDrawerSheet: DrawerActionSheet? = nil
+    @State private var showSettingsSheet = false
     @State private var showDrawer    = false
     @State private var showBrief     = false
     // iPad navigation is persistent. It never auto-hides while scrolling or after idle time.
@@ -239,8 +247,10 @@ struct MainTabView: View {
             case .editProfile: activeDrawerSheet = .editProfile
             case .preferredStore: activeDrawerSheet = .storePopout
             case .importRecipe:
-                navigate(to: .recipes)
-                NotificationCenter.default.post(name: .stockedOpenRecipeImport, object: nil)
+                navigate(to: .recipes, popOnReselect: false)
+                // Recipe Vault consumes this on mount or change; a notification sent
+                // while switching tabs can be lost before its destination is mounted.
+                session.pendingRecipeImport = true
             case .homeWidgets:
                 navigate(to: .home)
                 NotificationCenter.default.post(name: .stockedOpenHomeWidgets, object: nil)
@@ -344,7 +354,7 @@ struct MainTabView: View {
         } message: {
             Text(shareImportError ?? "")
         }
-        .sheet(item: Binding<SharedRecipeFormBox?>(
+        .stockedSheet(item: Binding<SharedRecipeFormBox?>(
             get: { sharedRecipeForm.map { SharedRecipeFormBox(form: $0) } },
             set: { if $0 == nil { sharedRecipeForm = nil } }
         )) { box in
@@ -354,7 +364,10 @@ struct MainTabView: View {
         }
         // Account sheets — presented from the stable root (not from inside the drawer's
         // List), so they open first-tap and the system dismiss() works.
-        .sheet(item: $activeDrawerSheet) { sheet in
+        .sheet(isPresented: $showSettingsSheet) {
+            StockedSettingsSheet().environment(session)
+        }
+        .stockedSheet(item: $activeDrawerSheet) { sheet in
             Group {
                 switch sheet {
                 case .editProfile:      QuizEditView().environment(session)
@@ -370,16 +383,6 @@ struct MainTabView: View {
                 }
             }
             .stockedPresentationSurface()
-        }
-        // #228/#229 — floating "In Progress" pill, isolated in its own view. Crucially,
-        // MainTabView's body must NOT read session.activeCook directly: if it did,
-        // clearing activeCook (on Finish Cooking) would re-evaluate this whole body and
-        // rebuild the tab NavigationStack mid-push — blanking the plating screen. The
-        // subview owns that read, so clearing the cook only re-renders the pill.
-        .overlay(alignment: .bottom) {
-            InProgressCookPill(isHome: selected == .home && !showDrawer && !showBrief,
-                               bottomInset: isPad ? 24 : 96,
-                               goHome: { goHomeToRoot() })
         }
     }
 
@@ -448,11 +451,11 @@ struct MainTabView: View {
                     .environment(session)
                     .transition(.opacity)
                 }
-                if showReceipt   { overlaySheet($showReceipt)   { ReceiptScannerView() } }
-                if showBarcode   { overlaySheet($showBarcode)   { BarcodeScannerView { _, _ in showBarcode = false } } }
-                if showAddItems  { overlaySheet($showAddItems)  { AddItemSheet(defaultZone: "Fridge") } }
-                if showSearch    { overlaySheet($showSearch)    { GlobalSearchView() } }
-                if showStats     { overlaySheet($showStats)     { StatsView() } }
+                if showReceipt { overlaySheet($showReceipt) { ReceiptScannerView() } }
+                if showBarcode { overlaySheet($showBarcode) { BarcodeScannerView { _, _ in showBarcode = false } } }
+                if showAddItems { overlaySheet($showAddItems) { AddItemSheet(defaultZone: "Fridge") } }
+                if showSearch { overlaySheet($showSearch) { GlobalSearchView() } }
+                if showStats { overlaySheet($showStats) { StatsView() } }
                 if showDatabases { overlaySheet($showDatabases) { DatabasesView() } }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -499,11 +502,11 @@ struct MainTabView: View {
                     }
 
                     // Sheet overlays — fill content area, global nav stays visible below
-                    if showReceipt   { overlaySheet($showReceipt)   { ReceiptScannerView() } }
-                    if showBarcode   { overlaySheet($showBarcode)   { BarcodeScannerView { _, _ in showBarcode = false } } }
-                    if showAddItems  { overlaySheet($showAddItems)  { AddItemSheet(defaultZone: "Fridge") } }
-                    if showSearch    { overlaySheet($showSearch)    { GlobalSearchView() } }
-                    if showStats     { overlaySheet($showStats)     { StatsView() } }
+                    if showReceipt { overlaySheet($showReceipt) { ReceiptScannerView() } }
+                    if showBarcode { overlaySheet($showBarcode) { BarcodeScannerView { _, _ in showBarcode = false } } }
+                    if showAddItems { overlaySheet($showAddItems) { AddItemSheet(defaultZone: "Fridge") } }
+                    if showSearch { overlaySheet($showSearch) { GlobalSearchView() } }
+                    if showStats { overlaySheet($showStats) { StatsView() } }
                     if showDatabases { overlaySheet($showDatabases) { DatabasesView() } }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -735,7 +738,6 @@ extension Notification.Name {
     static let stockedOpenCookRightNow = Notification.Name("stockedOpenCookRightNow") // #13/#14 notif → Cook Right Now
 }
 
-
 // Owns the pull-tab + drawer and ALL of their drag state locally. This is the key to smooth
 // dragging: previously the drag offsets were @State on MainTabView, so every drag frame
 // re-evaluated MainTabView's whole body — including the four keep-alive iPad tabs — which
@@ -955,64 +957,5 @@ struct DrawerDragLayer: View {
             value: showDrawer
         )
         .opacity(showDrawer ? 0 : 1)
-    }
-}
-
-// MARK: - In Progress cook pill (#229)
-// Isolated so the parent body never depends on session.activeCook. Reads it here;
-// owns the resume cover. Clearing the active cook re-renders only this pill — never
-// the tab NavigationStack — so finishing a cook can't blank the plating screen.
-private struct InProgressCookPill: View {
-    @Environment(AppSession.self) private var session
-    let isHome: Bool
-    let bottomInset: CGFloat
-    let goHome: () -> Void
-    @State private var resumeCook: AppSession.ActiveCookSession? = nil
-
-    var body: some View {
-        Group {
-            if let cook = session.activeCook, isHome {
-                Button { resumeCook = cook } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "flame.fill")
-                            .scaledFont(13)
-                            .foregroundStyle(Color.stockedAccentInk)
-                        Text("Cooking: \(cook.title)")
-                            .scaledFont(13, weight: .semibold, design: .serif)
-                            .foregroundStyle(Color.stockedWhite)
-                            .stockedAdaptiveLabel(maxLines: 2, alignment: .leading, minimumScale: 0.82)
-                        Image(systemName: "chevron.up")
-                            .scaledFont(11, weight: .bold)
-                            .foregroundStyle(Color.stockedWhite.opacity(0.7))
-                    }
-                    .padding(.horizontal, 16).padding(.vertical, 11)
-                    .background(Color.stockedCharcoal.opacity(0.95))
-                    .clipShape(Capsule())
-                    .shadow(color: .black.opacity(0.25), radius: 10, y: 3)
-                    .frame(maxWidth: 320)
-                }
-                .buttonStyle(.plain)
-                .padding(.bottom, bottomInset)
-                .transition(.stockedMove(edge: .bottom).combined(with: .opacity))
-            } else {
-                Color.clear.frame(width: 0, height: 0)
-            }
-        }
-        // Snapshot-driven (item:) so clearing activeCook can't blank a still-open cover.
-        .fullScreenCover(item: $resumeCook) { cook in
-            NavigationStack {
-                CookingFlashcardView(recipeTitle: cook.title,
-                                     ingredients: cook.ingredients,
-                                     steps: cook.steps,
-                                     baseServings: cook.servings)
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button("Close") { resumeCook = nil }
-                        }
-                    }
-            }
-            .environment(session)
-            .environment(\.stockedGoHome, { resumeCook = nil; goHome() })
-        }
     }
 }

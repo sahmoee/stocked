@@ -47,7 +47,7 @@ struct InventoryDetailsSheet: View {
         .stockedPresentationSurface(width: .form, canvasColor: session.inventoryCanvas)
         .presentationDetents([.medium, .large])
         .task(id: refreshID) { await ledger.refreshForPresentation(store: session.guestStore) }
-        .sheet(item: $selectedItem) { item in
+        .stockedSheet(item: $selectedItem) { item in
             NavigationStack { EditItemSheet(item: item).environment(session) }
         }
     }

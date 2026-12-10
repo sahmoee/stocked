@@ -222,7 +222,7 @@ struct StockedHealthView: View {
             await refreshCacheStats()
             probe()
         }
-        .sheet(isPresented: $showLog) { DiagnosticsLogSheet() }
+        .stockedSheet(isPresented: $showLog) { DiagnosticsLogSheet() }
     }
 
     // MARK: Helpers

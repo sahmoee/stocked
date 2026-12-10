@@ -80,7 +80,7 @@ struct RecipePortionsEditSheet: View {
             .toolbar(.hidden, for: .navigationBar)
         }
         .presentationDetents([.large, .medium])
-        .sheet(isPresented: $showAddItem) {
+        .stockedSheet(isPresented: $showAddItem) {
             AddItemSheet(defaultZone: "Fridge").environment(session)
         }
     }

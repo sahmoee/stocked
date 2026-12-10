@@ -31,8 +31,7 @@ struct StockedThemeEnvironmentModifier: ViewModifier {
 
     @ViewBuilder
     func body(content: Content) -> some View {
-        let _ = session.appFont // Register live preference changes without overriding display roles.
-        let _ = session.designVariant // Variant typography/geometry are read by the shared constructors.
+        let _ = session.designVariant // Variant geometry are read by the shared constructors.
         let themed = content
             .listStyle(.insetGrouped)
             .formStyle(.grouped)
@@ -50,6 +49,8 @@ struct StockedThemeEnvironmentModifier: ViewModifier {
             .tint(session.accentColor)
             .foregroundStyle(session.themeTextColor)
             .preferredColorScheme(session.isDarkMode ? .dark : .light)
+            .environment(\.stockedLightTheme, session.lightTheme)
+            .environment(\.stockedDesignVariant, session.designVariant)
 
         if clearScrollBackground {
             themed.scrollContentBackground(.hidden)
@@ -86,6 +87,35 @@ extension View {
     }
 }
 
+/// A semantic inline title for light and dark presentation hosts. Some native
+/// sheet bars otherwise inherit an unrelated global title foreground.
+private struct StockedInlineTitle: ViewModifier {
+    @Environment(AppSession.self) private var session
+    let title: LocalizedStringKey
+
+    func body(content: Content) -> some View {
+        content
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .principal) {
+                    Text(title)
+                        .font(.stockedSerif(17, weight: .semibold, relativeTo: .headline))
+                        .foregroundStyle(session.themeTextColor)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                        .accessibilityAddTraits(.isHeader)
+                }
+            }
+    }
+}
+
+extension View {
+    func stockedInlineTitle(_ title: LocalizedStringKey) -> some View {
+        modifier(StockedInlineTitle(title: title))
+    }
+}
+
 enum StockedPresentationWidth: Sendable {
     case form
     case readable
@@ -111,8 +141,9 @@ struct StockedPresentationSurface: ViewModifier {
     var canvasColor: Color? = nil
 
     func body(content: Content) -> some View {
+        let canvas = canvasColor ?? session.themeBgColor
         ZStack {
-            (canvasColor ?? session.themeBgColor).ignoresSafeArea()
+            canvas.ignoresSafeArea()
             StockedContainerLayout {
                 content
                     .stockedAdaptiveInterface()
@@ -123,8 +154,8 @@ struct StockedPresentationSurface: ViewModifier {
                        alignment: .top)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(canvasColor ?? session.themeBgColor)
-        .presentationBackground(canvasColor ?? session.themeBgColor)
+        .background(canvas)
+        .presentationBackground(canvas)
         .stockedThemeEnvironment()
     }
 }
@@ -132,6 +163,57 @@ struct StockedPresentationSurface: ViewModifier {
 extension View {
     func stockedPresentationSurface(width: StockedPresentationWidth = .form, canvasColor: Color? = nil) -> some View {
         modifier(StockedPresentationSurface(width: width, canvasColor: canvasColor))
+    }
+}
+
+/// Theme the actual presentation host. A sheet can be shorter than its host,
+/// and its own color traits can differ from the presenting window.
+private struct StockedSheetHost: ViewModifier {
+    @Environment(AppSession.self) private var session
+
+    func body(content: Content) -> some View {
+        content
+            .background { session.themeBgColor.ignoresSafeArea() }
+            .presentationBackground(session.themeBgColor)
+            .stockedThemeEnvironment()
+    }
+}
+
+extension View {
+    func stockedSheet<Presented: View>(
+        isPresented: Binding<Bool>,
+        onDismiss: (() -> Void)? = nil,
+        @ViewBuilder content: @escaping () -> Presented
+    ) -> some View {
+        sheet(isPresented: isPresented, onDismiss: onDismiss) {
+            content().modifier(StockedSheetHost())
+        }
+    }
+
+    func stockedSheet<Item: Identifiable, Presented: View>(
+        item: Binding<Item?>,
+        onDismiss: (() -> Void)? = nil,
+        @ViewBuilder content: @escaping (Item) -> Presented
+    ) -> some View {
+        sheet(item: item, onDismiss: onDismiss) { selection in
+            content(selection).modifier(StockedSheetHost())
+        }
+    }
+}
+
+/// Quick inspection routes stay above the hub that opened them. Their own
+/// navigation stack keeps any deeper drill-in local to the sheet.
+struct StockedContextSheet<Content: View>: View {
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        NavigationStack {
+            content()
+                .environment(\.stockedDismiss, nil)
+        }
+        .stockedPresentationSurface(width: .readable)
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
     }
 }
 
@@ -236,6 +318,56 @@ extension View {
     }
 }
 
+// MARK: - Kitchen surface elevation
+// Warm directional light, not a glow. Keep list rows and inputs on the worktop.
+enum StockedElevation: Equatable {
+    case flat, surface, action, featured
+
+    func shadow(dark: Bool, pressed: Bool = false) -> (Color, CGFloat, CGFloat) {
+        let ink = dark ? Color.black : Color(red: 0.24, green: 0.15, blue: 0.08)
+        switch self {
+        case .flat: return (.clear, 0, 0)
+        case .surface: return (ink.opacity(dark ? 0.26 : 0.105), 4, 2)
+        case .action:
+            return pressed ? (ink.opacity(dark ? 0.22 : 0.11), 2, 1)
+                           : (ink.opacity(dark ? 0.42 : 0.17), 5, 3)
+        case .featured: return (ink.opacity(dark ? 0.46 : 0.15), 9, 5)
+        }
+    }
+}
+
+extension View {
+    /// The shape casts the shadow, never the text or a resampled image.
+    func stockedLift<S: Shape>(
+        _ shape: S, fill: Color, elevation: StockedElevation, dark: Bool,
+        pressed: Bool = false
+    ) -> some View {
+        let (ink, blur, drop) = elevation.shadow(dark: dark, pressed: pressed)
+        return background {
+            shape.fill(fill).shadow(color: ink, radius: blur, x: 0, y: drop)
+        }
+    }
+
+    /// Direct finger-down, short critically damped release; a still, tonal state
+    /// for Reduce Motion. It does not animate a surrounding list or change hit areas.
+    func stockedPressFeedback(_ pressed: Bool, motion: StockedMotionPolicy,
+                              scale: CGFloat = 0.985) -> some View {
+        opacity(pressed ? (motion.permitsSpatialMotion ? 0.97 : 0.91) : 1)
+            .scaleEffect(pressed && motion.permitsSpatialMotion ? scale : 1)
+            .animation(pressed ? nil : motion.animation(.press,
+                       intent: motion.permitsSpatialMotion ? .spatial : .opacity), value: pressed)
+    }
+}
+
+struct StockedTactileButtonStyle: ButtonStyle {
+    @Environment(\.stockedMotion) private var motion
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.stockedPressFeedback(configuration.isPressed && isEnabled, motion: motion)
+    }
+}
+
 // MARK: - Primary / Secondary button styles (UI #13)
 struct StockedPrimaryButtonStyle: ButtonStyle {
     @Environment(\.colorSchemeContrast) private var accessibilityContrast
@@ -269,19 +401,23 @@ struct StockedPrimaryButtonStyle: ButtonStyle {
         let fg = Self.labelColor(palette: palette, explicitFill: accent != nil, explicitLabel: fg)
         // Variants use a solid action fill; the outline returns for Increase Contrast.
         let outline: CGFloat = accessibilityContrast == .increased ? 2 : (palette == nil ? 1.25 : 0)
+        let shape = RoundedRectangle(cornerRadius: layoutMetrics.controlCornerRadius, style: .continuous)
         return configuration.label.font(.stockedBodyBold)
             .stockedAdaptiveLabel(maxLines: 3, alignment: .center, minimumScale: 0.82)
             .foregroundStyle(fg).frame(maxWidth: .infinity)
             .padding(.horizontal, layoutMetrics.controlHorizontalPadding)
             .padding(.vertical, layoutMetrics.controlVerticalPadding)
             .frame(minHeight: layoutMetrics.minimumControlHeight)
-            .background(fill).clipShape(RoundedRectangle(cornerRadius: layoutMetrics.controlCornerRadius))
-            .overlay(RoundedRectangle(cornerRadius: layoutMetrics.controlCornerRadius)
-                .stroke(fg.opacity(accessibilityContrast == .increased ? 0.85 : 0.48),
-                        lineWidth: outline))
-            .opacity(isEnabled ? (configuration.isPressed ? 0.88 : 1) : 0.5)
-            .scaleEffect(motion.permitsSpatialMotion && configuration.isPressed ? 0.97 : 1)
-            .animation(configuration.isPressed ? nil : motion.animation(.press, intent: motion.permitsSpatialMotion ? .spatial : .opacity), value: configuration.isPressed)
+            .stockedLift(shape, fill: fill, elevation: isEnabled ? .action : .flat,
+                         dark: colorScheme == .dark, pressed: configuration.isPressed)
+            .overlay {
+                shape.strokeBorder(fg.opacity(accessibilityContrast == .increased ? 0.85 : 0.48),
+                                   lineWidth: outline)
+                    .allowsHitTesting(false)
+            }
+            .contentShape(shape)
+            .opacity(isEnabled ? 1 : 0.5)
+            .stockedPressFeedback(isEnabled && configuration.isPressed, motion: motion)
     }
 }
 struct StockedSecondaryButtonStyle: ButtonStyle {
@@ -291,7 +427,8 @@ struct StockedSecondaryButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
     var accent: Color? = nil
     func makeBody(configuration: Configuration) -> some View {
-        let accent = accent ?? session.accentColor
+        let accent = accent ?? session.themeContrastAccent
+        let shape = RoundedRectangle(cornerRadius: layoutMetrics.controlCornerRadius, style: .continuous)
         return configuration.label.font(.stockedBodyBold)
             .stockedAdaptiveLabel(maxLines: 3, alignment: .center, minimumScale: 0.82)
             .foregroundStyle(accent).frame(maxWidth: .infinity)
@@ -299,9 +436,12 @@ struct StockedSecondaryButtonStyle: ButtonStyle {
             .padding(.vertical, layoutMetrics.controlVerticalPadding)
             .frame(minHeight: layoutMetrics.minimumControlHeight)
             .stockedGlassSurface(.control, cornerRadius: layoutMetrics.controlCornerRadius)
-            .opacity(isEnabled ? (configuration.isPressed ? 0.88 : 1) : 0.5)
-            .scaleEffect(motion.permitsSpatialMotion && configuration.isPressed ? 0.97 : 1)
-            .animation(configuration.isPressed ? nil : motion.animation(.press, intent: motion.permitsSpatialMotion ? .spatial : .opacity), value: configuration.isPressed)
+            .stockedLift(shape, fill: StockedPastel.oat(session.isDarkMode),
+                         elevation: isEnabled && !configuration.isPressed ? .surface : .flat,
+                         dark: session.isDarkMode)
+            .contentShape(shape)
+            .opacity(isEnabled ? 1 : 0.5)
+            .stockedPressFeedback(isEnabled && configuration.isPressed, motion: motion)
     }
 }
 
@@ -319,8 +459,7 @@ struct StockedWidgetButtonStyle: ButtonStyle {
                     .opacity(configuration.isPressed ? 1 : 0)
                     .allowsHitTesting(false)
             }
-            .scaleEffect(motion.permitsSpatialMotion && configuration.isPressed ? 0.985 : 1)
-            .animation(configuration.isPressed ? nil : motion.animation(.press, intent: motion.permitsSpatialMotion ? .spatial : .opacity), value: configuration.isPressed)
+            .stockedPressFeedback(configuration.isPressed, motion: motion)
     }
 }
 
@@ -438,10 +577,11 @@ struct StockedSearchField: View {
     var onClear: () -> Void = {}
 
     @ViewBuilder private var input: some View {
+        let placeholder = Text(prompt).foregroundColor(session.themeSecondaryText)
         if let focus {
-            TextField(prompt, text: $text).focused(focus)
+            TextField(prompt, text: $text, prompt: placeholder).focused(focus)
         } else {
-            TextField(prompt, text: $text)
+            TextField(prompt, text: $text, prompt: placeholder)
         }
     }
 
@@ -632,7 +772,7 @@ struct StockedEmptyState: View {
                 .padding(.bottom, 8)
             Text(subtitle)
                 .stocked(.body)
-                .foregroundStyle(session.isDarkMode ? Color.stockedWhite.opacity(0.7) : Color.stockedCharcoal.opacity(0.5))
+                .foregroundStyle(session.themeSecondaryText)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 32)
                 .padding(.bottom, 24)

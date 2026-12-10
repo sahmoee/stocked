@@ -4,6 +4,23 @@ import SwiftUI
 
 @MainActor
 final class AdaptiveUIFoundationTests: XCTestCase {
+    func testCookPathwaysAdaptArtworkAndColumnsToWidthWithoutCrowdingText() {
+        func layout(_ width: CGFloat, scale: CGFloat = 1.06, accessibility: Bool = false) -> StockedLayoutMetrics {
+            StockedLayoutMetrics(width: width, height: 900,
+                                 isAccessibilityText: accessibility, interfaceScale: 1, textScale: scale)
+        }
+        XCTAssertEqual(layout(320).cookPathwayColumns, 1)
+        XCTAssertEqual(layout(440).cookPathwayColumns, 1)
+        XCTAssertEqual(layout(650).cookPathwayColumns, 1)
+        XCTAssertEqual(layout(834).cookPathwayColumns, 2)
+        XCTAssertEqual(layout(1_180).cookPathwayColumns, 3)
+        XCTAssertEqual(layout(1_180, scale: 1.36).cookPathwayColumns, 2)
+        XCTAssertEqual(layout(1_180, scale: 1.52).cookPathwayColumns, 1)
+        XCTAssertEqual(layout(1_180, accessibility: true).cookPathwayColumns, 1)
+        XCTAssertLessThan(layout(320).cookPathwayRowArtworkSize, layout(440).cookPathwayRowArtworkSize)
+        XCTAssertEqual(layout(1_180, accessibility: true).cookPathwayRowArtworkSize, 64)
+    }
+
     func testKitchenArtworkKeepsAspectRatioAndCachesPreparedCutouts() async {
         for name in ["home_kitchen_still_life", "inventory_refrigerator_hero",
                      "home_widget_planning", "inventory_category_fridge", "home_widget_pantry",
@@ -104,27 +121,21 @@ final class AdaptiveUIFoundationTests: XCTestCase {
         }
     }
 
-    func testEveryAppFontUsesTheSharedTypographyMapping() {
-        let expectedDesigns: [AppFont: Font.Design] = [
-            .serif: .serif,
-            .rounded: .rounded,
-            .mono: .monospaced,
-            .system: .default
-        ]
+    func testSystemIsTheOnlyFontAndReplacesStoredLegacyValues() throws {
+        XCTAssertEqual(AppFont.allCases, [.system])
+        let name = "StockedFontTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let fontKey = DBKey.appFont.rawValue
+        let textSizeKey = StockedType.appTextSizePreferenceKey
+        defaults.set(AppTextSize.large.rawValue, forKey: textSizeKey)
 
-        for appFont in AppFont.allCases {
-            XCTAssertEqual(
-                StockedType.appFontSelection(for: appFont.rawValue).rawValue,
-                appFont.rawValue
-            )
-            guard let expectedDesign = expectedDesigns[appFont] else {
-                XCTFail("Missing typography mapping for \(appFont.rawValue)")
-                continue
-            }
-            XCTAssertEqual(appFont.design, expectedDesign)
+        for previous in [nil, "Serif", "Rounded", "Monospace", "System", "Unknown"] as [String?] {
+            defaults.set(previous, forKey: fontKey)
+            AppFont.persistSystem(in: defaults)
+            XCTAssertEqual(defaults.string(forKey: fontKey), "System")
+            XCTAssertEqual(defaults.string(forKey: textSizeKey), AppTextSize.large.rawValue)
         }
-        XCTAssertEqual(StockedType.appFontSelection(for: "Unknown").rawValue,
-                       AppFont.serif.rawValue)
     }
 
     func testNarrowContainersUseCompactPaddingAndSingleColumn() {

@@ -69,7 +69,7 @@ struct PreparationDiscoveryView: View {
         .onChange(of: store.planRevision) { _, _ in recompute() }
         .onChange(of: OnlineRecipesLoader.shared.revision) { _, _ in recompute() }
         .onDisappear { classificationTask?.cancel() }
-        .onChange(of: store.recipeRevision)    { _, _ in recompute() }
+        .onChange(of: store.recipeRevision) { _, _ in recompute() }
         .onChange(of: anchor) { _, _ in recompute() }
         .onChange(of: intent) { _, _ in recompute() }
         .onChange(of: cookSession?.addScope) { _, _ in recompute() }

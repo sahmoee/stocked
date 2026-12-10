@@ -106,8 +106,8 @@ nonisolated struct HouseholdMember: Identifiable, Hashable, Sendable {
         /// What this level is allowed to do to the shared pantry. Sensible defaults the owner
         /// can rely on: kids view only, teens add/edit, adults also remove, managers/owner also
         /// manage members. Enforced in the UI and on the server.
-        var canAdd: Bool    { self != .kid }
-        var canEdit: Bool   { self != .kid }
+        var canAdd: Bool { self != .kid }
+        var canEdit: Bool { self != .kid }
         var canRemove: Bool { self == .owner || self == .manager || self == .adult }
         var canManageMembers: Bool { self == .owner || self == .manager }
         var isOwnerLevel: Bool { self == .owner }
@@ -151,8 +151,8 @@ nonisolated struct HouseholdMember: Identifiable, Hashable, Sendable {
     var permissionDenials: Set<HouseholdPermission> = []
 
     // Effective permissions = override if present, else the role default.
-    var effectiveCanAdd: Bool    { overrideCanAdd    ?? role.canAdd }
-    var effectiveCanEdit: Bool   { overrideCanEdit   ?? role.canEdit }
+    var effectiveCanAdd: Bool { overrideCanAdd    ?? role.canAdd }
+    var effectiveCanEdit: Bool { overrideCanEdit   ?? role.canEdit }
     var effectiveCanRemove: Bool { overrideCanRemove ?? role.canRemove }
     var effectivePermissions: Set<HouseholdPermission> {
         var permissions = role.defaultPermissions
@@ -506,7 +506,6 @@ nonisolated enum HouseholdOperationJournal {
         })
     }
 
-
     static func markingFailure(_ existing: [PendingHouseholdOperation], operationIDs: Set<UUID>,
                                message: String) -> [PendingHouseholdOperation] {
         existing.map { operation in
@@ -705,7 +704,6 @@ nonisolated struct HouseholdSyncStatus: Codable, Sendable, Equatable {
         lastRoundTripMilliseconds = try c.decodeIfPresent(Int.self, forKey: .lastRoundTripMilliseconds)
     }
 }
-
 
 /// Durable deletion state. A tombstone is removed only after the exact captured push that
 /// included it is acknowledged, so an offline delete cannot resurrect after app relaunch.

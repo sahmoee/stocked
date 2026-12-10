@@ -208,14 +208,28 @@ nonisolated struct LocalInventoryItem: Identifiable, Codable, Sendable, Equatabl
     var effectiveLevel: Double {
         // #13 perf: compute the day delta once instead of going through isExpired +
         // isExpiringSoon, each of which independently hit Calendar/dateComponents.
-        guard let exp = expirationDate else { return level }
-        let days = LocalInventoryItem.cal.dateComponents([.day], from: Date(), to: exp).day ?? 999
+        guard let days = daysUntilExpiry else { return level }
         if days < 0  { return 0 }
         if days <= KitchenThresholds.expiringSoonDays { return level * 0.5 }
         return level
     }
     // Shared calendar — `Calendar.current` rebuilds on each access, costly in row bodies.
     private static let cal = Calendar.current
+
+    /// Apply only the fields carried by the household inventory document. Missing local
+    /// details (dates, package size, barcode, photos and provenance) are not remote clears.
+    func applyingHouseholdFields(from remote: Self) -> Self {
+        var result = self
+        result.name = remote.name
+        result.quantity = remote.quantity
+        result.level = remote.level
+        result.brand = remote.brand
+        if storageCategory != remote.storageCategory { result.subZone = nil }
+        result.storageCategory = remote.storageCategory
+        result.updatedAt = remote.updatedAt
+        result.lastWriterID = remote.lastWriterID
+        return result
+    }
 
     // ── Migration helper — build from old flat string ─────────────
     init(name: String, level: Double = 1.0, zone: String = "Pantry",

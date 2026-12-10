@@ -89,7 +89,7 @@ struct SourcesBrowserView: View {
             let entries = await RecipeDatabaseManager.shared.loadSnapshot()
             dbPool = RecipeSourceHub.poolEntries(from: entries)
         }
-        .sheet(isPresented: $showManage) {
+        .stockedSheet(isPresented: $showManage) {
             RecipeSourcesManagerView().environment(session)
         }
     }
@@ -240,7 +240,7 @@ struct SourceRecipesView: View {
                 }
             }
         }
-        .sheet(isPresented: $showWebsite) {
+        .stockedSheet(isPresented: $showWebsite) {
             if let sourceWebsite {
                 RecipeBrowserView(initialURL: sourceWebsite)
             }

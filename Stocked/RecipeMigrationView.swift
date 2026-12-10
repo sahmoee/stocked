@@ -84,7 +84,7 @@ struct RecipeMigrationView: View {
                 case .failure: review.message = "Files couldn’t be opened. Try choosing the export again."
                 }
             }
-            .sheet(item: $editing) { candidate in
+            .stockedSheet(item: $editing) { candidate in
                 CreateRecipeView(prefill: candidate.editForm, prefillSource: candidate.recipe.sourceName ?? "Recipe export",
                     allowAIStructuring: false,
                     onReviewed: { review.acceptEdit($0, candidateID: candidate.id, store: session.guestStore) },

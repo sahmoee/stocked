@@ -80,7 +80,7 @@ nonisolated enum SideSuggestionEngine {
         func score(_ s: Suggestion) -> Int {
             var v = 0
             if s.usesInventory { v += 100 }
-            if preferFresh   && s.profile == .fresh   { v += 25 }
+            if preferFresh   && s.profile == .fresh { v += 25 }
             if preferFilling && s.profile == .filling { v += 25 }
             if preferLight   && (s.profile == .light || s.profile == .fresh) { v += 20 }
             v += max(0, 30 - s.approxMinutes)   // quicker ranks a little higher

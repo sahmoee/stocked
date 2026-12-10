@@ -93,6 +93,26 @@ struct AddItemIntent: AppIntent {
     }
 }
 
+/// "Add milk to my Stocked groceries." Distinct from AddItemIntent (kitchen inventory). The request
+/// is queued with a stable ID and acknowledged only after the hydrated list has applied and flushed
+/// it (see GroceryIntentQueue / drainPendingGroceryAdds), so an interrupted drain cannot lose it.
+struct AddToGroceryIntent: AppIntent {
+    nonisolated static var title: LocalizedStringResource { "Add to Stocked Groceries" }
+    nonisolated static var description: IntentDescription { IntentDescription("Add an item to your Stocked grocery list.") }
+    nonisolated static var openAppWhenRun: Bool { false }
+
+    @Parameter(title: "Grocery item") var itemName: String
+
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        let name = itemName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return .result(dialog: "What would you like to add to your groceries?") }
+        guard GroceryIntentQueue.enqueue(name: name) != nil else {
+            return .result(dialog: "I couldn't queue that. Open Stocked and add it there.")
+        }
+        return .result(dialog: "Queued \(name) for your Stocked grocery list. It is added the next time Stocked opens.")
+    }
+}
+
 nonisolated struct WhatsExpiringIntent: AppIntent {
     nonisolated static var title: LocalizedStringResource { "What's expiring in Stocked" }
     nonisolated static var description: IntentDescription { IntentDescription("Ask Stocked what food is expiring soon.") }
@@ -188,6 +208,15 @@ nonisolated struct StockedShortcuts: AppShortcutsProvider {
             ],
             shortTitle: "Add Item",
             systemImageName: "plus.circle"
+        )
+        AppShortcut(
+            intent: AddToGroceryIntent(),
+            phrases: [
+                "Add to my \(.applicationName) groceries",
+                "Add something to \(.applicationName) groceries"
+            ],
+            shortTitle: "Add Grocery",
+            systemImageName: "cart.badge.plus"
         )
         AppShortcut(
             intent: WhatsExpiringIntent(),

@@ -39,12 +39,24 @@ class LocationManager: NSObject, CLLocationManagerDelegate {
 
 // MARK: - App entry
 
+/// Explicit opt-in for disposable XCTest hosts. Never changes a Release build.
+nonisolated enum StockedOfflineFixtureMode {
+    static var enabled: Bool {
+        #if DEBUG && targetEnvironment(simulator)
+        ProcessInfo.processInfo.environment["STOCKED_OFFLINE_CATALOGUE_TEST"] == "1"
+        #else
+        false
+        #endif
+    }
+}
+
 @main
 struct StockedApp: App {
     @State private var session = AppSession()
     @UIApplicationDelegateAdaptor(HouseholdAppDelegate.self) private var appDelegate
 
     init() {
+        guard !StockedOfflineFixtureMode.enabled else { return }
         #if DEBUG
         BuildConfigurationGuard.logIssues()
         #endif
@@ -81,6 +93,9 @@ struct StockedApp: App {
 
     var body: some Scene {
         WindowGroup {
+            if StockedOfflineFixtureMode.enabled {
+                Color.clear
+            } else {
             // Feed the live window/container size to every screen. Without this wrapper,
             // `stockedLayout` stayed on its 393pt fallback, so iPad, Split View, landscape,
             // and larger iPhones all rendered a phone-width column in the middle of the
@@ -94,8 +109,10 @@ struct StockedApp: App {
             }
             .stockedAppThemeSurface()
             .environment(session)
+            }
         }
         .onChange(of: scenePhase) { _, phase in
+            guard !StockedOfflineFixtureMode.enabled else { return }
             if phase == .background { QABackgroundRunner.shared.stop() }
             // Persist any pending debounced settings writes before we lose foreground.
             if phase != .active {
@@ -124,6 +141,7 @@ struct StockedApp: App {
                 // Pull any recipes the Mac app has harvested and approved since we last looked
                 // (GET /harvest/recipes, ETag-revalidated, throttled to one pull per 5 min).
                 HarvestRecipeSync.shared.syncOnForeground()
+                UnifiedCatalogRuntime.startIfAvailable()
                 // Remote configuration (kill switches / maintenance / min version) —
                 // throttled to one fetch per 15 min, ETag-revalidated.
                 Task { await StockedRemoteConfig.shared.refreshIfStale() }
@@ -239,7 +257,7 @@ struct RootView: View {
         }
         // FR-01 FIX (point 4): consent prompt for restoring an existing iCloud backup after
         // Sign in with Apple. Nothing is pulled from iCloud unless the user taps Restore.
-        .alert("Restore your Stocked data?", isPresented: Binding(
+        .alert("Restore your saved kitchen?", isPresented: Binding(
             get: { session.pendingICloudRestoreOffer },
             set: { if !$0 { session.pendingICloudRestoreOffer = false } })) {
             Button("Restore from iCloud") {
@@ -248,11 +266,11 @@ struct RootView: View {
                 session.pendingAppleNamePrompt = false
                 session.transferManager.restoreFromiCloud(into: session.guestStore, merge: true)
             }
-            Button("Start Fresh", role: .cancel) {
+            Button("Not Now", role: .cancel) {
                 session.pendingICloudRestoreOffer = false
             }
         } message: {
-            Text("This Apple ID has a saved Stocked backup. Restore your previous setup — inventory, recipes, settings, and onboarding — or start fresh and take the quiz again.")
+            Text("An iCloud backup is available. Restore your inventory, recipes, and settings, or keep setting up Stocked.")
         }
         // FR-03 FIX: name-entry prompt when Sign in with Apple gave no name. Gated so it never
         // fights the restore prompt — if a restore is offered, we wait for that decision first
@@ -261,8 +279,9 @@ struct RootView: View {
             get: { session.pendingAppleNamePrompt && !session.pendingICloudRestoreOffer },
             set: { if !$0 { session.pendingAppleNamePrompt = false } })) {
             TextField("Your name", text: $nameEntry)
+                .textContentType(.givenName)
                 .textInputAutocapitalization(.words)
-            Button("Save") {
+            Button("Save Name") {
                 let n = nameEntry.trimmingCharacters(in: .whitespaces)
                 if !n.isEmpty {
                     session.updateName(n)
@@ -280,19 +299,13 @@ struct RootView: View {
                 nameEntry = ""
             }
         } message: {
-            Text("Apple didn't share your name this time. Add it so Stocked can greet you properly — you can change it later in Settings.")
+            Text("Add a name for your kitchen profile. You can change it later in Settings.")
         }
         // No .animation(value:) — causes CATransaction fence timeout on iPad
         // when splashDone + quizCompleted + isLoggedIn all change together.
         .environment(\.stockedLightTheme, session.lightTheme)
         .environment(\.stockedDesignVariant, session.designVariant)
         .preferredColorScheme(session.isDarkMode ? .dark : .light)
-        .task(id: session.guestStore.hasCompletedInitialHydration) {
-            guard session.guestStore.hasCompletedInitialHydration else { return }
-            // Wait for real local data, not the deliberately empty launch placeholders.
-            do { try await Task.sleep(for: .seconds(2)) } catch { return }
-            await HarvestRecipeSync.shared.backfillImported(session.guestStore.userRecipes)
-        }
         // Dynamic Type support (Change 16): honor the user's system text-size setting, but clamp
         // the extreme accessibility sizes so the app's fixed-size layouts don't break. Raised to
         // accessibility3 to support larger accessibility text sizes while still capping the two
@@ -343,6 +356,7 @@ struct RootView: View {
             // 15 min (plus on each foreground). Recipes the Mac approves show up here on their
             // own. No-op if the Worker isn't configured or the device is offline.
             HarvestRecipeSync.shared.start()
+            UnifiedCatalogRuntime.startIfAvailable()
             HouseholdShareBridge.shared.store = session.guestStore
             Task { await HouseholdCloudKit.shared.ensureSubscriptionsForCurrentRole() }
             // Checkpoint 1: copy existing data into the SwiftData store (non-destructive,
@@ -355,7 +369,7 @@ struct RootView: View {
         .onChange(of: session.isDarkMode) { _, dark in
             StockedApp.applyTextFieldAppearance(isDark: dark)
         }
-        .sheet(isPresented: Binding(get: { session.pendingHouseholdInvite != nil },
+        .stockedSheet(isPresented: Binding(get: { session.pendingHouseholdInvite != nil },
                                     set: { if !$0 { session.pendingHouseholdInvite = nil } })) {
             HouseholdJoinView(inviteLink: session.pendingHouseholdInvite?.absoluteString ?? "")
                 .environment(session)

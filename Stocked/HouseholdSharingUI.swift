@@ -23,6 +23,7 @@ final class HouseholdAppDelegate: NSObject, UIApplicationDelegate {
 
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        guard !StockedOfflineFixtureMode.enabled else { return true }
         // Register for silent remote notifications so CloudKit can push household changes.
         application.registerForRemoteNotifications()
         // #13 — receive taps on our local reminders so they can deep-link to a screen.

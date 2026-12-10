@@ -612,10 +612,9 @@ enum StockedQABridge {
 
     static func publish() async throws -> String {
         guard let base = StockedWorkerClient.url() else { throw BridgeError.notConfigured }
-        var request = URLRequest(url: base.appendingPathComponent("qa/reports"))
+        var request = URLRequest(url: base.appendingPathComponent("_unified/qa/reports"))
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        BuildConfig.authorizeWorkerRequest(&request)
         request.timeoutInterval = 20
         request.httpBody = try JSONSerialization.data(withJSONObject: buildReport())
         let (data, response) = try await URLSession.shared.data(for: request)
@@ -997,7 +996,7 @@ struct StockedQASectionView: View {
             }
             Button("Cancel", role: .cancel) { noteEditing = nil }
         }
-        .sheet(item: $ticketPrompt) { item in
+        .stockedSheet(item: $ticketPrompt) { item in
             QACheckTicketSheet(item: item, section: section, verdict: ticketVerdict) { filed in
                 justFiled = filed.map { "Filed \($0.number) from \(item.ticket)." } ?? ""
             }

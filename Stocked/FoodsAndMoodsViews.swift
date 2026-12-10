@@ -121,18 +121,20 @@ struct FoodsCategoryView: View {
 
 // MARK: - Foods Sub-option
 
-/// One tappable option on a Cook sub-option screen. `asset` names a transparent illustration in
-/// the catalog; if it is missing, CookIllustratedRow falls back to an emoji/glyph badge.
+/// One tappable option on a Cook sub-option screen. The category decides whether
+/// the asset is editorial photography or a small ingredient illustration.
 struct CookFoodOption: Identifiable, Hashable {
     var id: String { title }
     let title: String
     let subtitle: String
     let asset: String
+    var preparesForStorage = false
 }
 
 struct FoodsSubOptionView: View {
     @Environment(AppSession.self) var session
     @Environment(\.stockedMotion) private var motion
+    @Environment(\.stockedLayout) private var layout
     let category: String
     let icon: String
     let servings: Int
@@ -175,19 +177,20 @@ struct FoodsSubOptionView: View {
 
     private static let expiringSections: [(String, [CookFoodOption])] = [
         ("Cook now", [
-            .init(title: "Use What's Left",  subtitle: "Start with the items that should go first.",  asset: "exp_use_whats_left"),
-            .init(title: "Flexible Meals",   subtitle: "Bowls, pastas, skillets, and stir-fries.",    asset: "exp_flexible_meals"),
-            .init(title: "Quick Rescue",     subtitle: "Fast ideas for produce that's fading.",       asset: "exp_quick_rescue"),
-            .init(title: "Batch Prep",       subtitle: "Cook now to save ingredients for later.",     asset: "exp_batch_prep"),
+            .init(title: "Use What's Left",  subtitle: "Start with the items that should go first.",  asset: "cook_photo_ingredient"),
+            .init(title: "Flexible Meals",   subtitle: "Bowls, pastas, skillets, and stir-fries.",    asset: "cook_photo_finish"),
+            .init(title: "Quick Rescue",     subtitle: "Fast ideas for produce that's fading.",       asset: "cook_photo_now"),
+            .init(title: "Batch Prep",       subtitle: "Cook now to save ingredients for later.",     asset: "cook_photo_later"),
         ]),
         ("Keep it from going to waste", [
-            .init(title: "Freeze or Prep",      subtitle: "Simple ways to buy more time.",           asset: "exp_freeze_or_prep"),
-            .init(title: "Add One Ingredient",  subtitle: "Complete the meal with a quick shop.",    asset: "exp_add_one_ingredient"),
+            .init(title: "Freeze or Prep",      subtitle: "Simple ways to buy more time.",           asset: "cook_photo_expiring", preparesForStorage: true),
+            .init(title: "Add One Ingredient",  subtitle: "Complete the meal with a quick shop.",    asset: "pantry_favorites"),
         ]),
     ]
 
     @State private var selected: String?
     @State private var gotoRecipe = false
+    @State private var expiryShortcut: CookFoodOption?
     @State private var pendingUnstocked: String? = nil  // item tapped but not in stock
     @State private var addedToList: String? = nil        // confirmation feedback
 
@@ -211,7 +214,7 @@ struct FoodsSubOptionView: View {
             let rest    = flatOptions.filter { !isInInventory($0.title, store: session.guestStore) }
             var out: [(String, [CookFoodOption])] = []
             if !stocked.isEmpty { out.append(("In your pantry", stocked)) }
-            if !rest.isEmpty    { out.append(("Plan ahead", rest)) }
+            if !rest.isEmpty { out.append(("Plan ahead", rest)) }
             return out.map { (title: $0.0, options: $0.1) }
         case "Leftovers":
             return Self.leftoverSections.map { (title: $0.0, options: $0.1) }
@@ -238,16 +241,23 @@ struct FoodsSubOptionView: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 20) {
                     ZStack {
-                        Circle().fill(Color.stockedCharcoal).frame(width: 72, height: 72)
-                        Text(icon).scaledFont(32)
+                        if category == "Expiring Soon" {
+                            Circle().fill(session.accentColor.opacity(0.14)).frame(width: 56, height: 56)
+                            Image(systemName: "calendar.badge.clock")
+                                .scaledFont(22, weight: .semibold)
+                                .foregroundStyle(session.themeTextColor)
+                        } else {
+                            Circle().fill(session.accentColor.opacity(0.14)).frame(width: 56, height: 56)
+                            Text(icon).scaledFont(25)
+                        }
                     }
                     VStack(alignment: .leading, spacing: 4) {
                         Text(category)
-                            .scaledFont(28, weight: .regular, design: .serif)
-                            .foregroundStyle(Color.stockedWhite)
+                            .scaledFont(28, weight: .semibold, design: .serif)
+                            .foregroundStyle(session.themeTextColor)
                         Text(headline)
                             .scaledFont(13)
-                            .foregroundStyle(session.themeTextColor.opacity(0.7))
+                            .foregroundStyle(session.themeSecondaryText)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -288,34 +298,42 @@ struct FoodsSubOptionView: View {
                                 .scaledFont(13, weight: .bold, design: .serif)
                                 .foregroundStyle(session.themeSecondaryText)
 
-                            ForEach(section.options) { opt in
-                                let inStock = pantryGraded
-                                    ? isInInventory(opt.title, store: session.guestStore) : true
-                                let justAdded = addedToList == opt.title
-                                let sub: String = {
-                                    if justAdded { return "Added to grocery list ✓" }
-                                    if !inStock  { return "Tap to explore options." }
-                                    return opt.subtitle
-                                }()
-                                CookIllustratedRow(
-                                    title: opt.title,
-                                    subtitle: sub,
-                                    assetName: opt.asset,
-                                    fallbackEmoji: icon,
-                                    tone: index == 0 ? .dark : .soft,
-                                    artSize: 68,
-                                    showPantryPill: pantryGraded && inStock,
-                                    showCartGlyph: pantryGraded && !inStock,
-                                    dimmed: !inStock
-                                ) {
-                                    if inStock {
-                                        motion.animate(.selection, intent: .spatial) { selected = opt.title }
-                                        Task {
-                                            try? await Task.sleep(nanoseconds: 300000000)
-                                            gotoRecipe = true
+                            if category == "Expiring Soon" {
+                                StockedEqualHeightGrid(items: section.options, id: \.id,
+                                                       columns: min(2, layout.cookPathwayColumns)) { opt in
+                                    CookPhotoButton(title: opt.title, detail: opt.subtitle, assetName: opt.asset,
+                                                    minimumHeight: 134) { expiryShortcut = opt }
+                                }
+                            } else {
+                                ForEach(section.options) { opt in
+                                    let inStock = pantryGraded
+                                        ? isInInventory(opt.title, store: session.guestStore) : true
+                                    let justAdded = addedToList == opt.title
+                                    let sub: String = {
+                                        if justAdded { return "Added to grocery list ✓" }
+                                        if !inStock { return "Tap to explore options." }
+                                        return opt.subtitle
+                                    }()
+                                    CookIllustratedRow(
+                                        title: opt.title,
+                                        subtitle: sub,
+                                        assetName: opt.asset,
+                                        fallbackEmoji: icon,
+                                        tone: index == 0 ? .dark : .soft,
+                                        artSize: 68,
+                                        showPantryPill: pantryGraded && inStock,
+                                        showCartGlyph: pantryGraded && !inStock,
+                                        dimmed: !inStock
+                                    ) {
+                                        if inStock {
+                                            motion.animate(.selection, intent: .spatial) { selected = opt.title }
+                                            Task {
+                                                try? await Task.sleep(nanoseconds: 300000000)
+                                                gotoRecipe = true
+                                            }
+                                        } else {
+                                            motion.animate(.standard, intent: .spatial) { pendingUnstocked = opt.title }
                                         }
-                                    } else {
-                                        motion.animate(.standard, intent: .spatial) { pendingUnstocked = opt.title }
                                     }
                                 }
                             }
@@ -325,7 +343,7 @@ struct FoodsSubOptionView: View {
                 .padding(.horizontal, 22)
                 .padding(.bottom, 28)
                 // Bottom sheet for unstocked item
-                .sheet(item: Binding(
+                .stockedSheet(item: Binding(
                     get: { pendingUnstocked.map { UnstockedItem(name: $0) } },
                     set: { pendingUnstocked = $0?.name }
                 )) { item in
@@ -355,6 +373,43 @@ struct FoodsSubOptionView: View {
                 }
             }
         }
+        .stockedSheet(item: $expiryShortcut, onDismiss: {
+            if category == "Expiring Soon", selected != nil { gotoRecipe = true }
+        }) { option in
+            let items = session.guestStore.inventoryItems.filter(\.isExpiringSoonOrExpired)
+                .sorted { ($0.daysUntilExpiry ?? 999) < ($1.daysUntilExpiry ?? 999) }
+            StockedContextSheet {
+                StockedShell(showBack: true, titleText: option.title) {
+                    VStack(alignment: .leading, spacing: 16) {
+                        StockedPhotoCard(title: option.title, detail: option.subtitle,
+                                         assetName: option.asset, prominent: true)
+                            .accessibilityAddTraits(.isHeader)
+                        if items.isEmpty {
+                            CookEmptyState(icon: "checkmark.seal", title: "Nothing Expiring Soon",
+                                           message: "There’s nothing to use first this week.")
+                        } else if option.preparesForStorage {
+                            Text("Check food freshness and safe storage before freezing or prepping it.")
+                                .font(.stocked(.body)).foregroundStyle(session.themeSecondaryText)
+                            ForEach(items) { item in
+                                Label(item.name, systemImage: "snowflake")
+                                    .font(.stocked(.body)).foregroundStyle(session.themeTextColor)
+                            }
+                        } else {
+                            Text("Choose an ingredient")
+                                .font(.stocked(.headline)).foregroundStyle(session.themeTextColor)
+                            ForEach(items) { item in
+                                CookIllustratedRow(title: item.name, fallbackIcon: "leaf", tone: .soft) {
+                                    selected = item.name
+                                    expiryShortcut = nil
+                                }
+                            }
+                        }
+                    }
+                    .padding(.horizontal, CookStyle.screenHPad)
+                    .padding(.bottom, 20)
+                }
+            }
+        }
         .navigationDestination(isPresented: $gotoRecipe) {
             if let selected {
                 // Cook Now redesign: selecting an ingredient presents one strong
@@ -365,6 +420,11 @@ struct FoodsSubOptionView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .stockedPopToRoot)) { _ in
             gotoRecipe = false
+            selected = nil
+            expiryShortcut = nil
+        }
+        .onChange(of: gotoRecipe) { _, presented in
+            if !presented { selected = nil }
         }
     }
 }
@@ -1022,7 +1082,6 @@ struct UnstockedOptionSheet: View {
                 .buttonStyle(.plain)
             }
             .padding(.horizontal, 24)
-
         }
         .padding(.bottom, 20)
         }

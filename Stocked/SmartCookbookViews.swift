@@ -57,7 +57,7 @@ struct SmartCookbooksView: View {
                 }
             }.padding(20).foregroundStyle(session.themeTextColor)
         }
-        .sheet(item: $editor) { request in SmartCookbookEditorView(baseline: request.baseline).environment(session) }
+        .stockedSheet(item: $editor) { request in SmartCookbookEditorView(baseline: request.baseline).environment(session) }
         .confirmationDialog("Delete this smart cookbook?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
             Button("Delete cookbook", role: .destructive) {
                 if let deleting { do { try store.delete(deleting); message = "Cookbook deleted. Your recipes are still saved." } catch { message = error.localizedDescription } }
@@ -232,7 +232,7 @@ struct SmartCookbookResultsView: View {
             }.padding(20).foregroundStyle(session.themeTextColor)
         }
         .task(id: SmartCookbookRequest(rule: rule, recipeRevision: session.guestStore.recipeRevision, limit: limit)) { await refresh() }
-        .sheet(item: $editor) { request in SmartCookbookEditorView(baseline: request.baseline).environment(session) }
+        .stockedSheet(item: $editor) { request in SmartCookbookEditorView(baseline: request.baseline).environment(session) }
         .navigationDestination(isPresented: $showRecipe) {
             if let recipe = session.guestStore.userRecipes.first(where: { $0.id == selectedID }) {
                 UserRecipeDetailView(recipe: recipe)

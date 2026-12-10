@@ -3,7 +3,6 @@
 import SwiftUI
 import PhotosUI
 
-
 // ─────────────────────────────────────────────────────────────────────────────
 // OPTIONAL: AppSession.swift — one-line addition to addUserRecipe()
 // ─────────────────────────────────────────────────────────────────────────────
@@ -209,7 +208,7 @@ struct IngredientPickerSheet: View {
                 }
             }
         }
-        .sheet(isPresented: $showForm) {
+        .stockedSheet(isPresented: $showForm) {
             IngredientDetailForm(name: $name, amount: $amount, brand: $brand, notes: $notes, isOptional: $isOptional) {
                 let nutrition = brand.flatMap { b in BrandDatabase.brands(for: name).first { $0.brand == b }?.nutrition.toFacts() }
                 onAdd(RecipeIngredient(name: name, amount: amount, brand: brand, nutrition: nutrition, isOptional: isOptional, notes: notes.isEmpty ? nil : notes))

@@ -22,16 +22,11 @@ struct OnboardingQuiz: View {
     @State private var mealPrepDay    = ""
     @State private var budgetLevel    = ""
     @State private var cookingEquipment: [String] = []
-    @State private var showChefPrompt  = true   // prompt on first quiz step
 
     @State private var avatarEmoji      = "👨‍🍳"
     @State private var showAvatarPicker = false
-    @State private var dragOffset:    CGFloat = 0
-    @State private var screenWidth:    CGFloat = 390  // updated in onAppear via UIWindowScene
-    // Full width with 16pt margins each side, capped on iPad so the card doesn't stretch.
-    private var cardWidth: CGFloat { min(screenWidth - 32, 600) }
-    @State private var cardOpacity:   Double  = 1
     @State private var didHydrateProfile = false
+    @State private var isCompleting = false
 
     private let avatarGrid: [[String]] = [
         ["👨‍🍳","👨🏻‍🍳","👨🏼‍🍳","👨🏽‍🍳","👨🏾‍🍳","👨🏿‍🍳"],
@@ -41,211 +36,62 @@ struct OnboardingQuiz: View {
 
     // ── Layout ─────────────────────────────────────────────────────
 
-    // Prompt card anchored below the chef icon via overlayPreferenceValue
-    private func chefPromptCard(iconFrame: CGRect) -> some View {
-        ZStack(alignment: .top) {
-            Color.black.opacity(0.68)
-                .ignoresSafeArea()
-                .onTapGesture {
-                    motion.animate(.selection, intent: .opacity) { showChefPrompt = false }
-                }
-                .accessibilityAddTraits(.isButton)
-
-            VStack(spacing: 6) {
-                Image(systemName: "arrowtriangle.up.fill")
-                    .scaledFont(13)
-                    .foregroundStyle(Color.stockedAccentInk)
-
-                VStack(spacing: 10) {
-                    Text("Tap your chef icon")
-                        .scaledFont(17, weight: .bold, design: .serif)
-                        .foregroundStyle(Color.white)
-                    Text("Choose an avatar that represents\nyour cooking personality.")
-                        .scaledFont(13)
-                        .foregroundStyle(Color.white.opacity(0.8))
-                        .multilineTextAlignment(.center)
-                    Button("Got it") {
-                        motion.animate(.selection, intent: .opacity) { showChefPrompt = false }
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                if step > 0 && step < totalSteps {
+                    Button(action: goBack) {
+                        Label("Back", systemImage: "chevron.backward")
+                            .font(.stocked(.subheadline))
+                            .frame(minHeight: 44)
                     }
-                        .scaledFont(14, weight: .semibold)
-                        .foregroundStyle(session.themeTextColor)
-                        .padding(.horizontal, 32).padding(.vertical, 11)
-                        .background(Color.stockedGold)
-                        .clipShape(RoundedRectangle(cornerRadius: 22))
+                    .buttonStyle(.plain)
+                }
+                Spacer(minLength: 8)
+                if step < totalSteps {
+                    Text("Step \(step + 1) of \(totalSteps)")
+                        .font(.stocked(.caption)).monospacedDigit()
+                        .foregroundStyle(session.themeSecondaryText)
+                    Spacer(minLength: 8)
+                    Button("Skip setup") { completeOnboarding() }
+                        .font(.stocked(.subheadline))
+                        .frame(minHeight: 44)
                         .buttonStyle(.plain)
                 }
-                .padding(.horizontal, 28).padding(.vertical, 20)
-                .background(Color.stockedCharcoal)
-                .clipShape(RoundedRectangle(cornerRadius: 18))
-                .shadow(color: .black.opacity(0.3), radius: 14, y: 6)
-                .padding(.horizontal, 36)
             }
-            .offset(y: iconFrame.maxY + 8)
-        }
-        .zIndex(100)
-        .transition(.opacity)
-    }
-
-    var body: some View {
-        ZStack {
-            // Scrim
-            Color.black.opacity(0.45)
-                .ignoresSafeArea()
-                .onTapGesture {}
-                .accessibilityAddTraits(.isButton) // absorb taps
-
-            VStack(spacing: 20) {
-                // Card
-                ZStack {
-                    // Card background
-                    RoundedRectangle(cornerRadius: 28)
-                        .fill(session.themeBgColor)
-                        .shadow(color: .black.opacity(0.3), radius: 30, y: 12)
-
-                    VStack(spacing: 0) {
-                        // Top bar — step dots + X
-                        HStack {
-                            // Page dots
-                            HStack(spacing: 5) {
-                                ForEach(0..<totalSteps, id: \.self) { i in
-                                    Capsule()
-                                        .fill(i == step ? Color.stockedGold : Color.stockedCharcoal.opacity(0.18))
-                                        .frame(width: i == step ? 18 : 6, height: 6)
-                                        .stockedAnimation(.selection, intent: .spatial, value: step)
-                                }
-                            }
-                            Spacer()
-                            // Skip / Close
-                            if step < totalSteps - 1 {
-                                Button {
-                                    completeOnboarding()
-                                } label: {
-                                    Image(systemName: "xmark.circle.fill")
-                                        .scaledFont(22)
-                                        .foregroundStyle(session.themeTextColor.opacity(0.7))
-                                }.buttonStyle(.plain)
-                            }
-                        }
-                        .padding(.horizontal, 22)
-                        .padding(.top, 18)
-                        .padding(.bottom, 4)
-
-                        // Every question remains reachable with large Dynamic Type and in
-                        // compact windows. The card itself stays put while its content scrolls.
-                        ScrollView {
-                            stepContent
-                                .padding(.top, 20)
-                                .padding(.bottom, 24)
-                                .frame(maxWidth: .infinity)
-                        }
-                        .scrollIndicators(.hidden)
-                    }
-                }
-                .frame(width: cardWidth)
-                .frame(maxHeight: .infinity)            // #4 — fill the vertical space
-                .offset(x: dragOffset)
-                .opacity(cardOpacity)
-                .gesture(
-                    DragGesture()
-                        .onChanged { v in
-                            // Track the finger directly; animating every drag update adds
-                            // latency and a rubber-band lag on slower devices.
-                            dragOffset = v.translation.width * 0.4
-                        }
-                        .onEnded { v in
-                            let projected = v.predictedEndTranslation.width
-                            let target = StockedVelocitySnapPolicy().targetIndex(
-                                currentIndex: step,
-                                currentOffset: CGFloat(step) * 200 - projected,
-                                itemExtent: 200,
-                                velocity: 0,
-                                itemCount: totalSteps
-                            )
-                            if target > step {
-                                goForward()
-                            } else if target < step {
-                                goBack()
-                            } else {
-                                motion.animate(.settle, intent: .spatial) { dragOffset = 0 }
-                            }
-                        }
-                )
-
-                // Back button below card (visible after step 0)
-                if step > 0 && step < totalSteps {
-                    Button {
-                        goBack()
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "chevron.left").scaledFont(12, weight: .semibold)
-                            Text("Back").scaledFont(14, weight: .semibold, design: .serif)
-                        }
-                        .foregroundStyle(Color.stockedWhite.opacity(0.7))
-                    }.buttonStyle(.plain)
-                }
+            .foregroundStyle(session.themeTextColor)
+            .padding(.horizontal, 22)
+            if step < totalSteps {
+                ProgressView(value: Double(step + 1), total: Double(totalSteps))
+                    .tint(session.accentColor)
+                    .accessibilityLabel("Setup progress")
+                    .padding(.horizontal, 22)
             }
-            .padding(.vertical, 44)
+            ScrollView {
+                stepContent
+                    .id(step)
+                    .transition(.opacity)
+                    .padding(.vertical, 24)
+                    .frame(maxWidth: .infinity)
+            }
+            .scrollBounceBehavior(.basedOnSize)
         }
-        .keyboardDoneToolbar()
-        .dismissKeyboardOnTap()
-        .onGeometryChange(for: CGFloat.self) { proxy in
-            proxy.size.width
-        } action: { width in
-            screenWidth = max(320, width)
-        }
+        .frame(maxWidth: 600)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(session.themeBgColor.ignoresSafeArea())
+        .stockedThemeEnvironment()
+        .disabled(isCompleting)
         .onAppear { hydrateFromPersistedProfileIfNeeded() }
-
-        .overlayPreferenceValue(ChefIconAnchorKey.self) { anchor in
-            if step == 0 && showChefPrompt, let anchor = anchor {
-                // GeometryReader here is the canonical way to RESOLVE an anchor preference
-                // (geo[anchor]) so the prompt can sit directly below the chef icon's real
-                // frame. This is NOT layout-sizing of main content — it's an overlay shown
-                // only on step 0 — so it carries none of the GPU-fence risks the
-                // "no GeometryReader for layout" rule guards against. There is no
-                // anchor-resolution API that avoids a GeometryProxy.
-                GeometryReader { geo in
-                    chefPromptCard(iconFrame: geo[anchor])
-                }
-                .ignoresSafeArea()
-            }
-        }
     }
 
-    // ── Navigation ─────────────────────────────────────────────────
     private func goForward() {
         guard step < totalSteps - 1 else { return }
-        motion.animate(.navigation, intent: .spatial) {
-            dragOffset = -screenWidth
-            cardOpacity = 0
-        }
-        Task {
-            if motion.permitsSpatialMotion {
-                try? await Task.sleep(nanoseconds: 180000000)
-            }
-            dragOffset = screenWidth
-            step += 1
-            motion.animate(.navigation, intent: .spatial) {
-                dragOffset = 0; cardOpacity = 1
-            }
-        }
+        motion.animate(.navigation, intent: .opacity) { step += 1 }
     }
 
     private func goBack() {
         guard step > 0 else { return }
-        motion.animate(.navigation, intent: .spatial) {
-            dragOffset = screenWidth
-            cardOpacity = 0
-        }
-        Task {
-            if motion.permitsSpatialMotion {
-                try? await Task.sleep(nanoseconds: 180000000)
-            }
-            dragOffset = -screenWidth
-            step -= 1
-            motion.animate(.navigation, intent: .spatial) {
-                dragOffset = 0; cardOpacity = 1
-            }
-        }
+        motion.animate(.navigation, intent: .opacity) { step -= 1 }
     }
 
     private func advance() { goForward() }
@@ -266,23 +112,28 @@ struct OnboardingQuiz: View {
     }
 
     // ── Card shared components ──────────────────────────────────────
-    private func cardHeader(emoji: String, title: String, subtitle: String) -> some View {
-        VStack(spacing: 8) {
-            Text(emoji).scaledFont(44).padding(.bottom, 2)
+    private func cardHeader(icon: String, title: String, subtitle: String) -> some View {
+        VStack(spacing: 10) {
+            Image(systemName: icon)
+                .font(.stockedSans(23, weight: .semibold))
+                .foregroundStyle(Color.stockedAccentInk)
+                .frame(width: 54, height: 54)
+                .background(session.themeCardColor, in: Circle())
+                .accessibilityHidden(true)
             Text(title)
                 .scaledFont(22, weight: .bold, design: .serif)
                 .foregroundStyle(session.themeTextColor)
                 .multilineTextAlignment(.center)
             Text(subtitle)
                 .scaledFont(14)
-                .foregroundStyle(session.themeTextColor.opacity(0.7))
+                .foregroundStyle(session.themeSecondaryText)
                 .multilineTextAlignment(.center)
         }
         .padding(.horizontal, 22)
         .padding(.top, 8)
     }
 
-    private func continueButton(label: String = "Continue →", enabled: Bool = true, action: @escaping () -> Void) -> some View {
+    private func continueButton(label: String = "Continue", enabled: Bool = true, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(label)
                 .scaledFont(16, weight: .semibold, design: .serif)
@@ -303,80 +154,76 @@ struct OnboardingQuiz: View {
         Button(action: action) {
             Text(label)
                 .font(.stockedSystem(size: 13, weight: selected ? .bold : .medium, design: .serif))
-                .foregroundStyle(selected ? Color.stockedWhite : session.themeTextColor)
+                .foregroundStyle(selected ? Color.white : session.themeTextColor)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 9)
                 .frame(maxWidth: .infinity, minHeight: 44, maxHeight: .infinity)
                 .background(
                     RoundedRectangle(cornerRadius: StockedUI.cornerRadiusMd)
-                        .fill(selected ? Color.stockedGold : Color.stockedWhite.opacity(0.4))
+                        .fill(selected ? session.themeButtonColor : session.themeCardColor)
                 )
-        }.buttonStyle(.plain)
+        }
+        .buttonStyle(StockedTactileButtonStyle())
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     // ── Step 0: Welcome ─────────────────────────────────────────────
     private var welcomeCard: some View {
-        VStack(spacing: 20) {
-            // Tappable avatar
+        VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Set up your kitchen")
+                    .scaledFont(25, weight: .bold, design: .serif)
+                    .foregroundStyle(session.themeTextColor)
+                    .accessibilityAddTraits(.isHeader)
+                Text("Pick a few preferences for recipes and portions, or go straight to your kitchen.")
+                    .scaledFont(15)
+                    .foregroundStyle(session.themeSecondaryText)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 22)
+
+            continueButton(label: "Set up preferences") { advance() }
+
             Button {
-                motion.animate(.selection, intent: .spatial) {
-                    showAvatarPicker.toggle()
-                }
+                motion.animate(.selection, intent: .opacity) { showAvatarPicker.toggle() }
             } label: {
-                ZStack {
-                    if showAvatarPicker {
-                        Circle().fill(Color.stockedGold.opacity(0.15)).frame(width: 90, height: 90)
-                    }
-                    Text(avatarEmoji)
-                        .font(.stockedSystem(size: showAvatarPicker ? 70 : 60))
-                        .scaleEffect(showAvatarPicker ? 1.1 : 1)
+                HStack(spacing: 10) {
+                    Image(systemName: "person.crop.circle")
+                        .font(.system(size: 22)).accessibilityHidden(true)
+                    Text(showAvatarPicker ? "Hide avatar choices" : "Change avatar")
+                        .font(.stocked(.subheadline))
+                    Spacer(minLength: 4)
                 }
-                .anchorPreference(key: ChefIconAnchorKey.self, value: .bounds) { $0 }
-            }.buttonStyle(.plain)
+                .foregroundStyle(session.themeTextColor)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Optional")
+            .padding(.horizontal, 22)
 
             if showAvatarPicker {
-                VStack(spacing: 6) {
-                    ForEach(avatarGrid, id: \.self) { row in
-                        HStack(spacing: 6) {
-                            ForEach(row, id: \.self) { e in
-                                Button {
-                                    motion.animate(.selection, intent: .spatial) {
-                                        avatarEmoji = e; showAvatarPicker = false
-                                    }
-                                } label: {
-                                    Text(e).scaledFont(26)
-                                        .padding(5)
-                                        .background(avatarEmoji == e ? Color.stockedGold.opacity(0.2) : Color.clear)
-                                        .clipShape(RoundedRectangle(cornerRadius: StockedUI.cornerRadiusSm))
-                                }.buttonStyle(.plain)
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 44), spacing: 4)], spacing: 4) {
+                    ForEach(avatarGrid.flatMap { $0 }, id: \.self) { e in
+                        Button {
+                            motion.animate(.selection, intent: .opacity) {
+                                avatarEmoji = e
+                                showAvatarPicker = false
                             }
+                        } label: {
+                            Text(e)
+                                .font(.system(size: 23))
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                                .background(avatarEmoji == e ? Color.stockedGold.opacity(0.2) : Color.clear,
+                                            in: RoundedRectangle(cornerRadius: StockedUI.cornerRadiusSm))
                         }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(avatarEmoji == e ? .isSelected : [])
                     }
-                }
-                .padding(10)
-                .stockedPastelCard(radius: 16)
-                .padding(.horizontal, 22)
-                .transition(.scale(scale: 0.9).combined(with: .opacity))
-            }
-
-            if !showAvatarPicker {
-                VStack(spacing: 8) {
-                    Text("Let's Stock your kitchen")
-                        .scaledFont(22, weight: .bold, design: .serif)
-                        .foregroundStyle(session.themeTextColor)
-                        .multilineTextAlignment(.center)
-                    Text("A few quick questions and we'll personalise everything — recipes, reminders, grocery lists — around *your* life.")
-                        .scaledFont(14)
-                        .foregroundStyle(session.themeTextColor.opacity(0.7))
-                        .multilineTextAlignment(.center)
                 }
                 .padding(.horizontal, 22)
                 .transition(.opacity)
-            }
-
-            if !showAvatarPicker {
-                continueButton(label: "Let's go") { advance() }
             }
         }
     }
@@ -384,10 +231,10 @@ struct OnboardingQuiz: View {
     // ── Step 1: Household ───────────────────────────────────────────
     private var householdCard: some View {
         VStack(spacing: 16) {
-            cardHeader(emoji: "🏠", title: "How many people\nare you feeding?",
-                       subtitle: "Including yourself. We'll scale portions automatically.")
+            cardHeader(icon: "person.2", title: "How many are you cooking for?",
+                       subtitle: "Include yourself. Stocked uses this as your usual serving count.")
             StockedEqualHeightGrid(items: [1,2,3,4,5,6], id: \.self, columns: 2, spacing: 10) { n in
-                    chip(n == 1 ? "Just me 🙋" : n == 6 ? "6+ 👨‍👩‍👧‍👦" : "\(n) people",
+                    chip(n == 1 ? "Just me" : n == 6 ? "6 or more" : "\(n) people",
                          selected: householdSize == n) { householdSize = n }
 
             }.padding(.horizontal, 22)
@@ -397,14 +244,13 @@ struct OnboardingQuiz: View {
 
     // ── Step 2: Goal ────────────────────────────────────────────────
     private var goalCard: some View {
-        let goals = [("🥦","Eat Healthier"),("⏱","Cook Faster"),
-                     ("🌍","Explore Cuisines"),("♻️","Reduce Waste"),
-                     ("😌","Stress Less"),("🤯","Decision Fatigue")]
+        let goals = ["Eat Healthier", "Cook Faster", "Explore Cuisines",
+                     "Reduce Waste", "Stress Less", "Decision Fatigue"]
         return VStack(spacing: 16) {
-            cardHeader(emoji: "🎯", title: "What's your main\ncooking goal?",
-                       subtitle: "Pick the one that matters most right now.")
-            StockedEqualHeightGrid(items: goals, id: \.1, columns: 2, spacing: 10) { emoji, label in
-                    chip("\(emoji)  \(label)", selected: cookingGoal == label) { cookingGoal = label }
+            cardHeader(icon: "target", title: "What would make cooking easier?",
+                       subtitle: "Pick one to help order your recommendations.")
+            StockedEqualHeightGrid(items: goals, id: \.self, columns: 2, spacing: 10) { label in
+                    chip(label, selected: cookingGoal == label) { cookingGoal = label }
 
             }.padding(.horizontal, 22)
             continueButton(enabled: !cookingGoal.isEmpty) { advance() }
@@ -413,15 +259,13 @@ struct OnboardingQuiz: View {
 
     // ── Step 3: Diet ────────────────────────────────────────────────
     private var dietCard: some View {
-        // 6 options, 2-col grid — labels have room, no text breaking
-        let styles = [("🍗","Omnivore"),("🐟","Pescatarian"),
-                      ("🌱","Vegetarian"),("🌿","Vegan"),
-                      ("🫙","Keto / Low-Carb"),("🤷","No Preference")]
+        let styles = ["Omnivore", "Pescatarian", "Vegetarian",
+                      "Vegan", "Keto / Low-Carb", "No Preference"]
         return VStack(spacing: 16) {
-            cardHeader(emoji: "🍽️", title: "How do you\nlike to eat?",
-                       subtitle: "We'll filter recipes to match your lifestyle.")
-            StockedEqualHeightGrid(items: styles, id: \.1, columns: 2, spacing: 10) { emoji, label in
-                    chip("\(emoji)  \(label)", selected: dietaryStyle == label) { dietaryStyle = label }
+            cardHeader(icon: "fork.knife", title: "How do you like to eat?",
+                       subtitle: "Choose a dietary preference, or pick No Preference.")
+            StockedEqualHeightGrid(items: styles, id: \.self, columns: 2, spacing: 10) { label in
+                    chip(label, selected: dietaryStyle == label) { dietaryStyle = label }
 
             }.padding(.horizontal, 22)
             continueButton(enabled: !dietaryStyle.isEmpty) { advance() }
@@ -430,17 +274,16 @@ struct OnboardingQuiz: View {
 
     // ── Step 4: Allergens ───────────────────────────────────────────
     private var allergenCard: some View {
-        let all = ["🥜 Peanuts","🌰 Tree Nuts","🥛 Dairy","🥚 Eggs","🐟 Fish",
-                   "🦐 Shellfish","🌾 Gluten","🫘 Soy","🌽 Corn","None"]
+        let all = ["Peanuts", "Tree Nuts", "Dairy", "Eggs", "Fish",
+                   "Shellfish", "Gluten", "Soy", "Corn", "None"]
         return VStack(spacing: 16) {
-            cardHeader(emoji: "⚠️", title: "Any allergies or\nfoods to avoid?",
-                       subtitle: "Select all that apply.")
+            cardHeader(icon: "exclamationmark.shield", title: "Any foods to avoid?",
+                       subtitle: "Choose all that apply. Always check ingredient labels.")
             StockedEqualHeightGrid(items: all, id: \.self, columns: 2, spacing: 10) { item in
-                    let clean = item.components(separatedBy: " ").dropFirst().joined(separator: " ")
-                    chip(item, selected: allergens.contains(clean)) {
-                        if clean == "None" { allergens = [] }
-                        else if allergens.contains(clean) { allergens.removeAll { $0 == clean } }
-                        else { allergens.append(clean) }
+                    chip(item, selected: item == "None" ? allergens.isEmpty : allergens.contains(item)) {
+                        if item == "None" { allergens.removeAll() }
+                        else if allergens.contains(item) { allergens.removeAll { $0 == item } }
+                        else { allergens.append(item) }
                     }
 
             }.padding(.horizontal, 22)
@@ -451,12 +294,12 @@ struct OnboardingQuiz: View {
     // ── Step 5: Cuisines ────────────────────────────────────────────
     // Consolidated: Greek→Mediterranean, Korean/Japanese/Vietnamese/Thai/Chinese→Asian, Spanish→Mediterranean, Sri Lankan→Indian
     private var cuisineCard: some View {
-        let cuisines = RecipeTaxonomy.cuisines.map { (CuisineBrowseView.flag(for: $0), $0) }
+        let cuisines = RecipeTaxonomy.cuisines
         return VStack(spacing: 16) {
-            cardHeader(emoji: "🌍", title: "Which cuisines\nexcite you?",
-                       subtitle: "Pick your favourites. You can always explore more inside the app.")
-            StockedEqualHeightGrid(items: cuisines, id: \.1, columns: 3, spacing: 10) { emoji, label in
-                    chip("\(emoji)\n\(label)", selected: cuisinePrefs.contains(label)) {
+            cardHeader(icon: "globe", title: "Which cuisines do you enjoy?",
+                       subtitle: "Pick any favorites, or continue without choosing.")
+            StockedEqualHeightGrid(items: cuisines, id: \.self, columns: 3, spacing: 10) { label in
+                    chip(label, selected: cuisinePrefs.contains(label)) {
                         if cuisinePrefs.contains(label) { cuisinePrefs.removeAll { $0 == label } }
                         else { cuisinePrefs.append(label) }
                     }
@@ -475,8 +318,8 @@ struct OnboardingQuiz: View {
             ("⭐️","Enthusiast","I study techniques and love to push limits"),
         ]
         return VStack(spacing: 16) {
-            cardHeader(emoji: "📚", title: "How comfortable\nare you in the kitchen?",
-                       subtitle: "Be honest — we'll pitch the right difficulty.")
+            cardHeader(icon: "book", title: "What’s your cooking experience?",
+                       subtitle: "Choose the level that works for you.")
             VStack(spacing: 8) {
                 ForEach(levels, id: \.1) { emoji, label, desc in
                     Button { skillLevel = label } label: {
@@ -485,7 +328,7 @@ struct OnboardingQuiz: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(label).scaledFont(14, weight: .semibold, design: .serif)
                                     .foregroundStyle(session.themeTextColor)
-                                Text(desc).scaledFont(11).foregroundStyle(session.themeTextColor.opacity(0.7))
+                                Text(desc).scaledFont(11).foregroundStyle(session.themeSecondaryText)
                             }
                             Spacer()
                             if skillLevel == label {
@@ -494,115 +337,28 @@ struct OnboardingQuiz: View {
                             }
                         }
                         .padding(14)
-                        .background(skillLevel == label ? Color.stockedGold.opacity(0.1) : Color.stockedWhite.opacity(0.4))
+                        .background(skillLevel == label ? Color.stockedGold.opacity(0.1) : session.themeCardColor)
                         .clipShape(RoundedRectangle(cornerRadius: StockedUI.cornerRadiusMd))
                         .overlay(RoundedRectangle(cornerRadius: StockedUI.cornerRadiusMd).stroke(skillLevel == label ? Color.stockedGold : Color.clear, lineWidth: 1.5))
                     }.buttonStyle(.plain)
                 }
             }.padding(.horizontal, 22)
-            continueButton(label: "See My Matches", enabled: !skillLevel.isEmpty) { finishQuiz() }
+            continueButton(label: "Save preferences", enabled: !skillLevel.isEmpty) { finishQuiz() }
         }
     }
-
-    // ── Step 7: Schedule ────────────────────────────────────────────
-    private var scheduleCard: some View {
-        let days = ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"]
-        return VStack(spacing: 16) {
-            cardHeader(emoji: "📅", title: "When do you\nusually shop?",
-                       subtitle: "We'll time your low-stock alerts around this.")
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text("Meals cooked per week").scaledFont(13, weight: .semibold)
-                        .foregroundStyle(session.themeTextColor)
-                    Spacer()
-                    Text("\(weeklyMeals)").scaledFont(14, weight: .bold).foregroundStyle(Color.stockedAccentInk)
-                }
-                Slider(value: Binding(get: { Double(weeklyMeals) }, set: { weeklyMeals = Int($0) }), in: 1...21, step: 1)
-                    .tint(Color.stockedGold)
-            }
-            .padding(14).stockedPastelCard(radius: StockedUI.cornerRadiusMd)
-            .padding(.horizontal, 22)
-
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Grocery day").scaledFont(13, weight: .semibold)
-                    .foregroundStyle(session.themeTextColor.opacity(0.7))
-                    .padding(.horizontal, 22)
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(days, id: \.self) { day in
-                            Button { mealPrepDay = day } label: {
-                                Text(day)
-                                    .font(.stockedSystem(size: 13, weight: mealPrepDay == day ? .bold : .medium, design: .serif))
-                                    .foregroundStyle(mealPrepDay == day ? Color.stockedWhite : session.themeTextColor)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                    .padding(.horizontal, 14)
-                                    .padding(.vertical, 9)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: StockedUI.cornerRadiusMd)
-                                            .fill(mealPrepDay == day ? Color.stockedGold : Color.stockedWhite.opacity(0.4))
-                                    )
-                            }.buttonStyle(.plain)
-                        }
-                        Button { mealPrepDay = "Any" } label: {
-                            Text("Any day")
-                                .font(.stockedSystem(size: 13, weight: mealPrepDay == "Any" ? .bold : .medium, design: .serif))
-                                .foregroundStyle(mealPrepDay == "Any" ? Color.stockedWhite : session.themeTextColor)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 9)
-                                .background(
-                                    RoundedRectangle(cornerRadius: StockedUI.cornerRadiusMd)
-                                        .fill(mealPrepDay == "Any" ? Color.stockedGold : Color.stockedWhite.opacity(0.4))
-                                )
-                        }.buttonStyle(.plain)
-                    }
-                    .stockedScrollTargetLayout()
-                    .padding(.horizontal, 22)
-                    .fixedSize(horizontal: false, vertical: true)
-                }
-                .stockedHorizontalSnap()
-            }
-            continueButton(enabled: !mealPrepDay.isEmpty) { advance() }
-        }
-    }
-
-
-    // ── Equipment step ───────────────────────────────────────────────
-    private var equipmentCard: some View {
-        let items = [
-            ("🍳","Stovetop"),("🔥","Oven"),("🔌","Microwave"),("💨","Air Fryer"),
-            ("🫕","Slow Cooker"),("🫙","Instant Pot"),("♨️","Grill / BBQ"),
-            ("🥗","Blender"),("🍹","Food Processor"),("🎛️","Toaster Oven")
-        ]
-        return VStack(spacing: 16) {
-            cardHeader(emoji: "🍳", title: "What do you\ncook with?",
-                       subtitle: "We'll only suggest recipes you can actually make.")
-            StockedEqualHeightGrid(items: items, id: \.1, columns: 2, spacing: 10) { emoji, label in
-                    chip("\(emoji)  \(label)", selected: cookingEquipment.contains(label)) {
-                        if cookingEquipment.contains(label) { cookingEquipment.removeAll { $0 == label } }
-                        else { cookingEquipment.append(label) }
-                    }
-
-            }.padding(.horizontal, 22)
-            continueButton(label: "Continue →", enabled: !cookingEquipment.isEmpty) { finishQuiz() }
-        }
-    }
-
-    // Budget + Kids question removed per tracker — saved for future rollout
-    private var budgetKidsCard: some View { EmptyView() }
 
     // ── Finish card ─────────────────────────────────────────────────
     private var finishCard: some View {
         VStack(spacing: 16) {
-            Text("🎉").scaledFont(64).padding(.top, 8)
-            Text("Now let's add what you have")
+            Image(systemName: "checkmark.circle").scaledFont(38).foregroundStyle(Color.stockedSuccessInk).accessibilityHidden(true)
+            Text("You’re ready to start")
                 .scaledFont(22, weight: .bold, design: .serif)
                 .foregroundStyle(session.themeTextColor)
                 .multilineTextAlignment(.center)
-            Text("Your preferences are saved. Next, stock a few staples or scan a receipt — Home shows both options — so Stocked can suggest meals you can actually make.")
+            Text("Preferences saved. Add a few ingredients on Home to see meals that use what you already have.")
                 .scaledFont(14).foregroundStyle(session.themeSecondaryText)
                 .multilineTextAlignment(.center).padding(.horizontal, 22)
-            continueButton(label: "Stock My Kitchen") {
+            continueButton(label: "Open my kitchen") {
                 completeOnboarding()
             }
         }
@@ -614,7 +370,7 @@ struct OnboardingQuiz: View {
         // NOTE: do NOT set quizCompleted here — that would make RootView swap to
         // MainTabView mid-animation (blanks iPad). Only the finish card's "Start
         // Cooking" button flips quizCompleted, via completeOnboarding().
-        motion.animate(.navigation, intent: .spatial) { step = totalSteps }
+        motion.animate(.navigation, intent: .opacity) { step = totalSteps }
     }
 
     private func persistCurrentProfile() {
@@ -642,7 +398,7 @@ struct OnboardingQuiz: View {
         householdSize = p.householdSize
         cookingGoal = p.cookingGoal
         dietaryStyle = p.dietaryStyle
-        allergens = p.allergens
+        allergens = p.allergens.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0 != "None" }
         cuisinePrefs = p.cuisinePrefs
         skillLevel = p.skillLevel
         weeklyMeals = p.weeklyMealCount
@@ -659,6 +415,8 @@ struct OnboardingQuiz: View {
     /// fenced on iPad; too-short a delay left it blank — so we defer ~one frame and
     /// flip without an animation block.
     private func completeOnboarding() {
+        guard !isCompleting else { return }
+        isCompleting = true
         // The close/skip affordance uses this path too, so persist every answer made so
         // far. Previously skipping discarded the quiz while marking it complete.
         persistCurrentProfile()
@@ -669,17 +427,6 @@ struct OnboardingQuiz: View {
             var tx = Transaction(); tx.disablesAnimations = true
             withTransaction(tx) { session.guestStore.quizCompleted = true }
         }
-    }
-}
-
-// MARK: - Supporting components (kept for compatibility)
-
-
-// MARK: - Chef icon anchor preference key
-private struct ChefIconAnchorKey: PreferenceKey {
-    static let defaultValue: Anchor<CGRect>? = nil
-    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
-        value = value ?? nextValue()
     }
 }
 

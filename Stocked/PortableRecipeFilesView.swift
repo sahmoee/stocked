@@ -121,16 +121,16 @@ struct PortableRecipeFilesView: View {
                 case .failure: message = "The file couldn’t be opened. Choose it again from Files."
                 }
             }
-            .sheet(item: $editorDraft) { draft in
+            .stockedSheet(item: $editorDraft) { draft in
                 CreateRecipeView(prefill: draft.form, prefillSource: draft.sourceName, allowAIStructuring: false,
                     forcePrivateSave: privateImportsOnly, validateBeforeSave: validatePrivateImport) { recipe in
                     message = "Saved \(recipe.title). Your existing recipes were kept."
                     self.draft = nil; allowDuplicate = false
                 }.environment(session)
             }
-            .sheet(item: $exportFile) { file in ShareSheet(items: [file.url]) }
-            .sheet(isPresented: $showMigration) { RecipeMigrationView().environment(session) }
-            .sheet(isPresented: $showCooklangConnection) { CooklangRecipeConnectionView().environment(session) }
+            .stockedSheet(item: $exportFile) { file in ShareSheet(items: [file.url]) }
+            .stockedSheet(isPresented: $showMigration) { RecipeMigrationView().environment(session) }
+            .stockedSheet(isPresented: $showCooklangConnection) { CooklangRecipeConnectionView().environment(session) }
             .task { if let incomingDraft { draft = incomingDraft } }
             .onDisappear { task?.cancel() }
         }

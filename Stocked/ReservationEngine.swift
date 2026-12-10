@@ -130,8 +130,8 @@ nonisolated struct ReservationBreakdown: Identifiable, Sendable, Equatable {
         if !unit.isEmpty { return "\(n) \(unit)" }
         return containerType.isEmpty ? n : "\(n) \(containerType)\(v == 1 ? "" : "s")"
     }
-    var totalDisplay: String     { fmt(totalOwned) }
-    var reservedDisplay: String  { fmt(reserved) }
+    var totalDisplay: String { fmt(totalOwned) }
+    var reservedDisplay: String { fmt(reserved) }
     var availableDisplay: String { fmt(available) }
     var shortfallDisplay: String { fmt(shortfall) }
 }

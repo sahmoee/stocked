@@ -361,7 +361,7 @@ struct LowStockReportView: View {
         .task { compute() }
         .onChange(of: session.guestStore.inventoryRevision) { _, _ in compute() }
         .refreshable { compute() }
-        .sheet(item: $selectedItem) { item in
+        .stockedSheet(item: $selectedItem) { item in
             NavigationStack { EditItemSheet(item: item).environment(session) }
         }
     }

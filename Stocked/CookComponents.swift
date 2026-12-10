@@ -21,81 +21,151 @@ enum CookStyle {
     static let screenHPad: CGFloat = 22
 }
 
-// The Cook hub has one intentional control shape: the large cream illustrated card from the
-// approved Stocked design. Keep this separate from generic action cards so future appearance
-// settings cannot silently turn these primary choices into circles, pills, or photo tiles.
-struct CookHubIllustratedButton: View {
-    @Environment(AppSession.self) private var session
-    @Environment(\.stockedLayout) private var layoutMetrics
-
+/// Interactive wrapper around the same photo surface used by contextual previews.
+struct CookPhotoButton: View {
     let title: String
-    let primaryDetail: String
-    let secondaryDetail: String
+    let detail: String
+    var secondaryDetail: String? = nil
     let assetName: String
+    var prominent = false
+    var minimumHeight: CGFloat? = nil
     let action: () -> Void
-
-    private var imageWidth: CGFloat {
-        min(142, max(84, 142 / min(layoutMetrics.textScale, 1.7)))
-    }
 
     var body: some View {
         Button(action: action) {
-            horizontalContent
-            .padding(.horizontal, 14)
-            .padding(.vertical, max(14, 10 * layoutMetrics.textScale))
-            .frame(maxWidth: .infinity)
-            .frame(minHeight: 182)
-            .stockedPastelCard(fill: title == "Cook Now" ? StockedPastel.garden(session.isDarkMode) : StockedPastel.peach(session.isDarkMode), radius: 22)
-            .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+            StockedPhotoCard(title: title, detail: detail, secondaryDetail: secondaryDetail,
+                             assetName: assetName, prominent: prominent,
+                             minimumHeight: minimumHeight, showsChevron: true)
         }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(title). \(primaryDetail) \(secondaryDetail)")
-        .accessibilityAddTraits(.isButton)
+        .buttonStyle(StockedTactileButtonStyle())
+        .accessibilityLabel([title, detail, secondaryDetail].compactMap { $0 }.joined(separator: ". "))
+    }
+}
+
+/// Photo owns the entire cell; only the caption edge is darkened.
+struct StockedPhotoCard: View {
+    @Environment(\.stockedLayout) private var layout
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.layoutDirection) private var direction
+    let title: String
+    let detail: String
+    var secondaryDetail: String? = nil
+    let assetName: String
+    var prominent = false
+    var minimumHeight: CGFloat? = nil
+    var showsChevron = false
+    var prefersSideCaption = true
+
+    private var sideCaption: Bool {
+        prefersSideCaption && layout.cookPathwayColumns > 1 && !layout.prefersVerticalControls
     }
 
-    private var horizontalContent: some View {
-        let arrangement = layoutMetrics.isAccessibilityText || layoutMetrics.prefersVerticalControls
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
-            : AnyLayout(HStackLayout(spacing: 8))
-        return arrangement {
-            illustration
-                .frame(width: imageWidth, height: 148)
-            copy
-            chevron
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: CookStyle.cardCorner, style: .continuous)
+        let high = contrast == .increased
+        let side = sideCaption
+        CookPhotoCaptionLayout(side: side, minimumHeight: minimumHeight ?? (prominent ? 190 : 152),
+                               rightToLeft: direction == .rightToLeft) {
+            VStack(alignment: .leading, spacing: prominent ? 5 : 4) {
+                Text(title)
+                    .scaledFont(prominent ? 24 : 18, weight: .semibold, design: .serif)
+                    .foregroundStyle(.white)
+                    .fixedSize(horizontal: false, vertical: true)
+                if !detail.isEmpty {
+                    Text(detail)
+                        .scaledFont(prominent ? 14 : 12)
+                        .foregroundStyle(.white)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let secondaryDetail {
+                    Text(secondaryDetail)
+                        .scaledFont(12)
+                        .foregroundStyle(.white)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .shadow(color: .black.opacity(0.45), radius: 2, y: 1)
         }
-    }
-
-    private var illustration: some View {
-        StockedKitchenArtwork(asset: assetName)
-            .accessibilityHidden(true)
-    }
-
-    private var copy: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(title)
-                .scaledFont(24, weight: .bold, design: .serif)
-                .foregroundStyle(session.themeTextColor)
-                .fixedSize(horizontal: false, vertical: true)
-
-            Text(primaryDetail)
-                .scaledFont(14)
-                .foregroundStyle(session.themeTextColor)
-                .fixedSize(horizontal: false, vertical: true)
-            Text(secondaryDetail)
-                .scaledFont(13)
-                .foregroundStyle(session.themeSecondaryText)
-                .fixedSize(horizontal: false, vertical: true)
+        .background {
+            StockedCoverPhoto(assetName: assetName, alignment: .top)
+                .overlay {
+                    let stops: [Gradient.Stop] = side ? [
+                        .init(color: .black.opacity(high ? 0.94 : 0.85), location: 0),
+                        .init(color: .black.opacity(high ? 0.87 : 0.62), location: 0.61),
+                        .init(color: .black.opacity(0.12), location: 0.85),
+                        .init(color: .clear, location: 1)
+                    ] : [
+                        .init(color: .black.opacity(high ? 0.96 : 0.87), location: 0),
+                        .init(color: .black.opacity(high ? 0.86 : 0.60), location: 0.51),
+                        .init(color: .black.opacity(0.12), location: 0.77),
+                        .init(color: .clear, location: 1)
+                    ]
+                    LinearGradient(stops: stops, startPoint: side ? .leading : .bottom,
+                                   endPoint: side ? .trailing : .top)
+                }
+                .accessibilityHidden(true)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .layoutPriority(1)
+        .overlay(alignment: side ? .trailing : .bottomTrailing) {
+            if showsChevron {
+                Image(systemName: direction == .rightToLeft ? "chevron.left" : "chevron.right")
+                    .scaledFont(14, weight: .semibold)
+                    .foregroundStyle(.white)
+                    .frame(width: side ? 28 : 18, height: side ? 28 : 18)
+                    .background(side ? Color.black.opacity(0.62) : .clear, in: Circle())
+                    .shadow(color: .black, radius: 2, y: 1)
+                    .padding(15)
+                    .accessibilityHidden(true)
+                    .allowsHitTesting(false)
+            }
+        }
+        .clipShape(shape)
+        .contentShape(shape)
+        .shadow(color: .black.opacity(0.12), radius: 6, y: 3)
+    }
+}
+
+/// Measured in the receiving view; intrinsic artwork size never changes the cell bounds.
+struct StockedCoverPhoto: View {
+    let assetName: String
+    var alignment: Alignment = .center
+
+    var body: some View {
+        GeometryReader { proxy in
+            Image(assetName)
+                .resizable().scaledToFill()
+                .frame(width: proxy.size.width, height: proxy.size.height, alignment: alignment)
+                .clipped()
+        }
+        .background(Color.stockedCharcoal)
+        .accessibilityHidden(true)
+    }
+}
+
+private struct CookPhotoCaptionLayout: Layout {
+    let side: Bool
+    let minimumHeight: CGFloat
+    let rightToLeft: Bool
+    private let inset: CGFloat = 17
+
+    private func captionWidth(_ width: CGFloat) -> CGFloat {
+        max(1, side ? width * 0.62 - inset : width - 2 * inset - 16)
     }
 
-    private var chevron: some View {
-        Image(systemName: "chevron.right")
-            .scaledFont(16, weight: .semibold)
-            .foregroundStyle(session.themeTextColor.opacity(0.7))
-            .accessibilityHidden(true)
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? 340
+        let text = subviews.first?.sizeThatFits(ProposedViewSize(width: captionWidth(width), height: nil)) ?? .zero
+        let visualMinimum = min(290, width / (side ? 3.2 : 2.35))
+        let readableMinimum = side ? text.height + 2 * inset : (text.height + inset) / 0.51
+        return CGSize(width: width, height: max(minimumHeight, visualMinimum, readableMinimum))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let caption = subviews.first else { return }
+        let anchor = UnitPoint(x: rightToLeft ? 1 : 0, y: side ? 0.5 : 1)
+        caption.place(at: CGPoint(x: rightToLeft ? bounds.maxX - inset : bounds.minX + inset,
+                                  y: side ? bounds.midY : bounds.maxY - inset),
+                      anchor: anchor,
+                      proposal: ProposedViewSize(width: captionWidth(bounds.width), height: nil))
     }
 }
 
@@ -355,6 +425,7 @@ struct CookIllustratedRow: View {
 
     private var onDark: Bool { tone == .dark }
     private var ink: Color { onDark ? Color.stockedWhite : session.themeTextColor }
+    private var secondaryInk: Color { onDark ? Color.stockedWhite.opacity(0.82) : session.themeSecondaryText }
     private var fill: Color {
         switch tone {
         case .dark: return Color.stockedCharcoal.opacity(dimmed ? 0.45 : 1.0)
@@ -364,8 +435,10 @@ struct CookIllustratedRow: View {
 
     var body: some View {
         if let action {
-            Button(action: action) { rowVisual }
-                .buttonStyle(.plain)
+            Button(action: action) {
+                rowVisual
+            }
+                .buttonStyle(StockedTactileButtonStyle())
                 .accessibilityLabel(subtitle.isEmpty ? title : "\(title). \(subtitle)")
         } else {
             rowVisual
@@ -376,16 +449,16 @@ struct CookIllustratedRow: View {
 
     private var rowVisual: some View {
         HStack(spacing: 14) {
-            art
+            art.accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text(title)
                     .scaledFont(16.5, weight: .semibold, design: .serif)
-                    .foregroundStyle(ink.opacity(dimmed ? 0.6 : 1.0))
+                    .foregroundStyle(ink)
                     .fixedSize(horizontal: false, vertical: true)
                 if !subtitle.isEmpty {
                     Text(subtitle)
                         .scaledFont(12)
-                        .foregroundStyle(ink.opacity(dimmed ? 0.4 : 0.6))
+                        .foregroundStyle(secondaryInk)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -404,7 +477,7 @@ struct CookIllustratedRow: View {
             }
             Image(systemName: "chevron.right")
                 .scaledFont(12, weight: .semibold)
-                .foregroundStyle(ink.opacity(onDark ? 0.45 : 0.3))
+                .foregroundStyle(secondaryInk)
         }
         .padding(.vertical, 12)
         .padding(.horizontal, 14)

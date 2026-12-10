@@ -46,7 +46,6 @@ enum StockedError: LocalizedError {
     }
 }
 
-
 // MARK: - Debug error logging (item #4)
 // Use tryLogged instead of try? to surface silent failures during development.
 func tryLogged<T>(_ label: String = "", _ expression: @autoclosure () throws -> T) -> T? {
