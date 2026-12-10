@@ -272,10 +272,7 @@ private struct ReadyToCoookRecipeRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-          NavigationLink(destination: RecipeOverviewView(
-            title: recipe.title, servings: 2, ingredients: recipe.ingredients,
-            imageURL: recipe.imageURL, imageData: recipe.imageData)
-        ) {
+          NavigationLink(destination: UserRecipeDetailView(recipe: recipe.classified.recipe)) {
             HStack(spacing: 14) {
                 iconView
                 infoView

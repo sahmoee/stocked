@@ -817,14 +817,8 @@ struct RecipeVaultView: View {
                                recipes: session.guestStore.userRecipes.filter { $0.belongsToMyCollection && $0.cuisine == cuisine })
                     .environment(session)
             case .dbRecipe(let entry):
-                RecipeOverviewView(
-                    title: entry.title,
-                    servings: Int(entry.servings) ?? 2,
-                    ingredients: entry.ingredients,
-                    steps: entry.steps,
-                    cookTime: entry.cookTime,
-                    prepTime: entry.prepTime, imageURL: entry.imageURL
-                ).environment(session)
+                UserRecipeDetailView(recipe: FinderData.recipe(entry), knownTotalTime: entry.totalTime)
+                    .environment(session)
             case .browseAll:
                 DiscoverBrowseAllView().environment(session)                  // #248
             case .readyToCook:

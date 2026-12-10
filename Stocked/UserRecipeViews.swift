@@ -73,6 +73,7 @@ struct UserRecipeDetailView: View {
     @Environment(\.dismiss) var dismiss
     @State var recipe: UserRecipe
     private let reviewGroceryShortages: Bool
+    private let knownTotalTime: String?
     @State private var reviewedGroceryDraft: [ReadyGroceryItem] = []
     @State private var showGroceryReview = false
     @State private var showSubstitutions      = false
@@ -125,7 +126,9 @@ struct UserRecipeDetailView: View {
     }
 
     init(recipe: UserRecipe, reviewGroceryShortages: Bool = false,
-         initialSection: RecipeEditorialSection = .ingredients) {
+         initialSection: RecipeEditorialSection = .ingredients,
+         knownTotalTime: String? = nil) {
+        self.knownTotalTime = knownTotalTime
         self.reviewGroceryShortages = reviewGroceryShortages
         self._recipeSection = State(initialValue: initialSection)
         self._recipe         = State(initialValue: recipe)
@@ -135,6 +138,9 @@ struct UserRecipeDetailView: View {
 
     /// Overview time: an explicit total, else prep + cook when both parse, else cook time.
     private var overviewTime: String {
+        if let knownTotalTime, let minutes = FinderDuration.minutes(knownTotalTime) {
+            return "Total \(Self.durationText(minutes))"
+        }
         let prep = FinderDuration.minutes(recipe.prepTime), cook = FinderDuration.minutes(recipe.cookTime)
         if let prep, let cook { return "Total \(Self.durationText(prep + cook))" }
         if !recipe.cookTime.isEmpty { return "Cook \(recipe.cookTime)" }

@@ -21,10 +21,16 @@ struct StockedRecipeSheet: View {
     @Environment(AppSession.self) private var session
     @Environment(\.dismiss) private var dismiss
     let recipe: UserRecipe
+    let knownTotalTime: String?
+
+    init(recipe: UserRecipe, knownTotalTime: String? = nil) {
+        self.recipe = recipe
+        self.knownTotalTime = knownTotalTime
+    }
 
     var body: some View {
         NavigationStack {
-            UserRecipeDetailView(recipe: recipe)
+            UserRecipeDetailView(recipe: recipe, knownTotalTime: knownTotalTime)
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {
                         Button("Close", systemImage: "xmark") { dismiss() }

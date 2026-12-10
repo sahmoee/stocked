@@ -193,6 +193,7 @@ struct RecipeFinderView: View {
   @Bindable var model: RecipeFinderSession
   @State private var showFilters = false
   @State private var showUnifiedCatalog = false
+  @State private var showRecipeCatalogue = false
   @State private var showRecipeSitePicks = false
   @State private var showSort = false
   @State private var sortAfterFilters = false
@@ -212,6 +213,11 @@ struct RecipeFinderView: View {
   var body: some View {
     VStack(spacing: 0) {
       header
+      Button("Browse Recipe Catalogue", systemImage: "books.vertical") { showRecipeCatalogue = true }
+        .buttonStyle(.bordered)
+        .accessibilityIdentifier("stocked.recipe-catalogue.browse")
+        .padding(.horizontal)
+        .padding(.bottom, 6)
       Button("Recipe Sites", systemImage: "book.pages") { showRecipeSitePicks = true }
         .buttonStyle(.bordered)
         .accessibilityHint("Browse picks from recipe publishers.")
@@ -250,14 +256,13 @@ struct RecipeFinderView: View {
     ) { filterSheet }
     .stockedSheet(isPresented: $showSort, onDismiss: { logStep() }) { sortSheet }
     .stockedSheet(isPresented: $showUnifiedCatalog) { UnifiedCatalogView() }
+    .stockedSheet(isPresented: $showRecipeCatalogue) {
+      RecipeCatalogueBrowseView().environment(session)
+    }
     .stockedSheet(isPresented: $showRecipeSitePicks) { RecipeSitePicksView() }
     .stockedSheet(item: $preview, onDismiss: { logStep() }) { hit in
-      // Every recipe with directions opens in the native Stocked recipe page.
-      if hit.recipe.instructions.contains(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
-        StockedRecipeSheet(recipe: hit.recipe).environment(session)
-      } else {
-        RecipeFinderPreview(hit: hit).environment(session)
-      }
+      StockedRecipeSheet(recipe: hit.recipe, knownTotalTime: hit.databaseEntry?.totalTime)
+        .environment(session)
     }
     .alert("Clear your choices?", isPresented: $model.flow.needsClearConfirmation) {
       Button("Keep choices", role: .cancel) {}
@@ -269,14 +274,7 @@ struct RecipeFinderView: View {
       Text("This will remove everything you’ve selected.")
     }
     .navigationDestination(item: $selected) { hit in
-      if let entry = hit.databaseEntry {
-        RecipeOverviewView(
-          title: entry.title, servings: Int(entry.servings) ?? 4,
-          ingredients: entry.ingredients, steps: entry.steps, cookTime: entry.cookTime,
-          prepTime: entry.prepTime, imageURL: entry.imageURL)
-      } else {
-        UserRecipeDetailView(recipe: hit.recipe)
-      }
+      UserRecipeDetailView(recipe: hit.recipe, knownTotalTime: hit.databaseEntry?.totalTime)
     }
     .onAppear {
       // Download lifecycle is independent of each filter/search pass. Its completion
@@ -789,4 +787,119 @@ struct RecipeFinderView: View {
 extension FinderHit: Hashable {
   static func == (lhs: FinderHit, rhs: FinderHit) -> Bool { lhs.id == rhs.id }
   func hash(into hasher: inout Hasher) { hasher.combine(id) }
+}
+
+/// Reads the same durable public recipes as Finder, page by page. The existing
+/// linked-source completion service can fill missing recipes, without saving to the household.
+private struct RecipeCatalogueBrowseView: View {
+  @Environment(AppSession.self) private var session
+  @Environment(\.dismiss) private var dismiss
+  @State private var rows: [RecipeDatabaseEntry] = []
+  @State private var seen: Set<UUID> = []
+  @State private var cursor: Int64 = 0
+  @State private var finished = false
+  @State private var loading = false
+  @State private var failed = false
+  @State private var selected: RecipeDatabaseEntry?
+
+  var body: some View {
+    NavigationStack {
+      ScrollView {
+        LazyVStack(alignment: .leading, spacing: 12) {
+          if rows.isEmpty && finished {
+            Text("No complete shared recipes are available.").foregroundStyle(session.themeSecondaryText)
+          }
+          ForEach(rows, id: \.id) { entry in
+            Button {
+              selected = entry
+            } label: {
+              HStack(spacing: 12) {
+                CachedAsyncImage(url: entry.imageURL, imageData: nil, height: 76)
+                  .frame(width: 76, height: 76)
+                  .clipped()
+                  .clipShape(.rect(cornerRadius: 12))
+                  .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                  Text(entry.title.recipeDisplayTitle)
+                    .font(.stocked(.headline))
+                    .fixedSize(horizontal: false, vertical: true)
+                  if !entry.sourceName.isEmpty {
+                    Text(entry.sourceName).font(.stocked(.caption)).foregroundStyle(session.themeSecondaryText)
+                  }
+                  let recipeTime = entry.totalTime.trimmingCharacters(in: .whitespacesAndNewlines)
+                  if !recipeTime.isEmpty {
+                    Label(recipeTime, systemImage: "clock").font(.stocked(.caption))
+                      .foregroundStyle(session.themeSecondaryText)
+                  }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.right")
+                  .font(.stocked(.caption))
+                  .foregroundStyle(session.themeSecondaryText)
+                  .accessibilityHidden(true)
+              }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
+            }.buttonStyle(.plain)
+            Divider()
+          }
+          if loading { ProgressView("Loading recipes").frame(maxWidth: .infinity) }
+          if !loading && (failed || (!finished && !rows.isEmpty)) {
+            Button(failed ? "Try Again" : "Load More Recipes") { Task { await nextPage() } }
+              .buttonStyle(.bordered)
+          }
+        }.padding(20).frame(maxWidth: 760).frame(maxWidth: .infinity)
+      }
+      .background(session.themeBgColor)
+      .foregroundStyle(session.themeTextColor)
+      .navigationTitle("Recipe Catalogue")
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Close") { dismiss() } } }
+      .stockedSheet(item: $selected) { entry in
+        StockedRecipeSheet(recipe: FinderData.recipe(entry), knownTotalTime: entry.totalTime)
+          .environment(session)
+      }
+      .task {
+        await LinkedSourceCatalogue.shared.noteBrowse()
+        await nextPage()
+      }
+      .refreshable {
+        guard !loading else { return }
+        rows = []; seen = []; cursor = 0; finished = false; failed = false
+        await LinkedSourceCatalogue.shared.noteBrowse()
+        await nextPage()
+      }
+    }.stockedPresentationSurface(width: .full).qaScreen("Recipe Catalogue")
+  }
+
+  private func nextPage() async {
+    guard !loading, !finished else { return }
+    loading = true; failed = false
+    defer { loading = false }
+    let initialRowCount = rows.count
+    do {
+      repeat {
+        let previous = cursor
+        let page = try await RecipeDatabaseManager.cataloguePage(after: previous)
+        try Task.checkCancellation()
+        guard page.done || page.cursor > previous else { throw URLError(.cannotDecodeContentData) }
+        for entry in page.entries where CatalogueNativeRecipePolicy.isComplete(entry) {
+          if seen.insert(entry.id).inserted { rows.append(entry) }
+        }
+        cursor = page.cursor
+        finished = page.done
+      } while rows.count == initialRowCount && !finished
+    } catch is CancellationError {
+      return
+    } catch {
+      failed = true
+    }
+  }
+}
+
+nonisolated enum CatalogueNativeRecipePolicy {
+  static func isComplete(_ entry: RecipeDatabaseEntry) -> Bool {
+    let hasIngredients = entry.ingredients.contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    let hasDirections = entry.steps.contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    return hasIngredients && hasDirections
+      && RecipeDisplayPolicy.isLikelyRecipeImageURL(entry.imageURL, sourceURL: entry.sourceURL)
+  }
 }
