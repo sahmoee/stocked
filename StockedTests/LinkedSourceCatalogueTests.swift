@@ -52,6 +52,12 @@ final class LinkedSourceCatalogueTests: XCTestCase {
         let stored = await store.completedRecipes()
         XCTAssertTrue(stored.map { LinkedSourceCatalogue.entry($0).id }.contains(entry.id))
 
+        // Browsing (Recipe Finder without a query) completes the remaining due rows, up to 4.
+        catalogue.noteSearch("")
+        await catalogue.waitForCompletion()
+        let browsed = await catalogue.completedEntries()
+        XCTAssertEqual(browsed.count, 4)
+
         // Offline: nothing is requested.
         let offline = LinkedSourceCatalogue(store: store, fetch: fake.fetch, spacing: .zero, isOnline: { false })
         let requestsBefore = fake.urls.count

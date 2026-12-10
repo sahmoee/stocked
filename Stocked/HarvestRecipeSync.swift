@@ -85,6 +85,8 @@ final class HarvestRecipeSync {
     /// every launch — a second call is a no-op while the loop is already running.
     func start() {
         guard loopTask == nil else { return }
+        // Fills in linked catalogue recipes slowly, only on unmetered Wi-Fi while charging.
+        LinkedSourceCatalogue.shared.startBackgroundFill()
         loopTask = Task { [weak self] in
             guard let self else { return }
             await self.syncIfStale(minGap: 0)
