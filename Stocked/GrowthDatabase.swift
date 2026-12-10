@@ -23,6 +23,7 @@ nonisolated final class GrowthDatabase: @unchecked Sendable {
     private let queue = DispatchQueue(label: "com.stocked.growth-db", qos: .utility)
     private let queueKey = DispatchSpecificKey<UInt8>()
     private var db: OpaquePointer?
+    private var catalogueSearchIndexReady: Bool?
     private let storageDirectory: URL?
 
     init(directory: URL? = nil) {
@@ -400,15 +401,36 @@ nonisolated final class GrowthDatabase: @unchecked Sendable {
                 guard let db = self.db, !words.isEmpty, limit > 0 else { continuation.resume(returning: []); return }
                 var stmt: OpaquePointer?
                 let conditions = words.map { _ in "instr(search, ?) > 0" }.joined(separator: " AND ")
-                guard sqlite3_prepare_v2(db, "SELECT payload FROM public_recipe_catalogue WHERE \(conditions) ORDER BY id DESC LIMIT ?", -1, &stmt, nil) == SQLITE_OK else { continuation.resume(returning: []); return }
+                // Scan the index's compact text before seeking to a matching recipe's JSON blob.
+                // The predicate and descending ID order are unchanged, including short fragments.
+                // Build lazily on the database queue; SQLite keeps inserts, edits and withdrawals in sync.
+                if self.catalogueSearchIndexReady == nil {
+                    self.catalogueSearchIndexReady = sqlite3_exec(db, """
+                        CREATE INDEX IF NOT EXISTS public_recipe_search_cover_v1
+                        ON public_recipe_catalogue(id DESC, search);
+                        """, nil, nil, nil) == SQLITE_OK
+                }
+                if self.catalogueSearchIndexReady == true {
+                    if sqlite3_prepare_v2(db, "SELECT payload FROM public_recipe_catalogue INDEXED BY public_recipe_search_cover_v1 WHERE \(conditions) ORDER BY id DESC LIMIT ?", -1, &stmt, nil) != SQLITE_OK {
+                        sqlite3_finalize(stmt)
+                        stmt = nil
+                        self.catalogueSearchIndexReady = false
+                    }
+                }
+                if stmt == nil,
+                   sqlite3_prepare_v2(db, "SELECT payload FROM public_recipe_catalogue WHERE \(conditions) ORDER BY id DESC LIMIT ?", -1, &stmt, nil) != SQLITE_OK {
+                    continuation.resume(returning: [])
+                    return
+                }
                 defer { sqlite3_finalize(stmt) }
+                let decoder = JSONDecoder()
                 for (index, word) in words.enumerated() { sqlite3_bind_text(stmt, Int32(index + 1), String(word), -1, STOCKED_SQLITE_TRANSIENT) }
                 sqlite3_bind_int(stmt, Int32(words.count + 1), Int32(min(120, limit)))
                 var results: [RecipeDatabaseEntry] = []
                 while sqlite3_step(stmt) == SQLITE_ROW {
                     guard let bytes = sqlite3_column_blob(stmt, 0) else { continue }
                     let data = Data(bytes: bytes, count: Int(sqlite3_column_bytes(stmt, 0)))
-                    if let entry = try? JSONDecoder().decode(RecipeDatabaseEntry.self, from: data) { results.append(entry) }
+                    if let entry = try? decoder.decode(RecipeDatabaseEntry.self, from: data) { results.append(entry) }
                 }
                 continuation.resume(returning: results)
             }
