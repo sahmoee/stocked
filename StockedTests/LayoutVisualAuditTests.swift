@@ -41,6 +41,63 @@ final class LayoutVisualAuditTests: XCTestCase {
         #endif
     }
 
+    /// Redesign review: one native detail for every origin (manual, AI, imported, shared catalogue).
+    func testCaptureRecipeOriginsForRedesignReview() async throws {
+        #if !targetEnvironment(simulator)
+        throw XCTSkip("Recipe detail screenshots run only in a disposable simulator.")
+        #else
+        let session = AppSession()
+        guard session.accountType == .guest, session.appleUserID.isEmpty, session.householdCode.isEmpty else {
+            throw XCTSkip("Use an unsigned-in simulator without a linked household.")
+        }
+        session.isDarkMode = true
+        let photo = UIGraphicsImageRenderer(size: CGSize(width: 900, height: 600)).jpegData(withCompressionQuality: 0.8) { context in
+            UIColor(red: 0.85, green: 0.62, blue: 0.38, alpha: 1).setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 900, height: 600))
+            UIColor(red: 0.95, green: 0.42, blue: 0.30, alpha: 1).setFill()
+            context.cgContext.fillEllipse(in: CGRect(x: 180, y: 90, width: 540, height: 400))
+        }
+        func fixture(_ title: String, source: String, prep: String, cook: String) -> UserRecipe {
+            var r = UserRecipe(title: title)
+            r.sourceName = source
+            r.servings = 4
+            r.prepTime = prep
+            r.cookTime = cook
+            r.cuisine = "American"
+            r.imageData = photo
+            r.ingredients = [.init(name: "lobster meat, cooked", amount: "1 lb"), .init(name: "mayonnaise", amount: "1/4 cup"),
+                             .init(name: "split-top rolls", amount: "4"), .init(name: "butter, melted", amount: "2 tbsp")]
+            r.instructions = ["Toss the lobster with mayonnaise and lemon.", "Toast the buttered rolls until golden.", "Fill the rolls and serve."]
+            return r
+        }
+        var linked = fixture("Lobster Rolls", source: "Food Network", prep: "15 min", cook: "5 min")
+        linked.sourceURL = "https://www.foodnetwork.com/recipes/fixture-lobster-rolls"
+        linked.imageAttribution = "Food Network"
+        var stew = fixture("Grandma's Stew", source: "", prep: "", cook: "")
+        stew.ingredients = [.init(name: "beef chuck, cubed", amount: "2 lb"), .init(name: "carrots, sliced", amount: "3"),
+                            .init(name: "beef stock", amount: "4 cups"), .init(name: "potatoes, diced", amount: "2")]
+        stew.instructions = ["Brown the beef in batches.", "Add the vegetables and stock.", "Simmer until tender."]
+        let origins: [(String, UserRecipe)] = [
+            ("shared-catalogue", linked),
+            ("ai-created", fixture("Fried Chicken", source: "Created with AI", prep: "", cook: "30 minutes")),
+            ("imported", fixture("Weeknight Tacos", source: "Imported recipe", prep: "10 min", cook: "20 min")),
+            ("manual", stew),
+        ]
+        for (label, recipe) in origins {
+            for scrolled in [false, true] {
+                try await capture("redesign-\(label)-\(scrolled ? "scrolled" : "overview")", session: session,
+                                  typeSize: .large, selectedTab: .recipes, scroll: scrolled, requireRenderedBody: true,
+                                  view: AnyView(NavigationStack { UserRecipeDetailView(recipe: recipe) }))
+            }
+            for section in [RecipeEditorialSection.directions, .moreInfo] {
+                try await capture("redesign-\(label)-\(section == .directions ? "directions" : "moreinfo")", session: session,
+                                  typeSize: .large, selectedTab: .recipes, scroll: true, scrollFraction: 0.85, requireRenderedBody: true,
+                                  view: AnyView(NavigationStack { UserRecipeDetailView(recipe: recipe, initialSection: section) }))
+            }
+        }
+        #endif
+    }
+
     func testCapturePagesAndSheetsForVisualReview() async throws {
         #if !targetEnvironment(simulator)
         throw XCTSkip("Visual audit fixtures run only in a disposable simulator.")
@@ -508,7 +565,7 @@ final class LayoutVisualAuditTests: XCTestCase {
     }
 
     private func capture(_ name: String, session: AppSession, typeSize: DynamicTypeSize,
-                         selectedTab: StockedTab? = nil, scroll: Bool = false,
+                         selectedTab: StockedTab? = nil, scroll: Bool = false, scrollFraction: CGFloat = 0.65,
                          expectedSheetRGB: [UInt8]? = nil, requireRenderedBody: Bool = false,
                          expectPartialSheet: Bool = false, waitForSheet: Bool = false,
                          sceneOverride: UIWindowScene? = nil, viewport: CGSize? = nil,
@@ -597,7 +654,7 @@ final class LayoutVisualAuditTests: XCTestCase {
             .max(by: { $0.bounds.height < $1.bounds.height }) {
             let maximum = max(0, scroller.contentSize.height - scroller.bounds.height + scroller.adjustedContentInset.bottom)
             scroller.setContentOffset(CGPoint(x: scroller.contentOffset.x,
-                y: min(maximum, scroller.contentOffset.y + scroller.bounds.height * 0.65)), animated: false)
+                y: min(maximum, scroller.contentOffset.y + scroller.bounds.height * scrollFraction)), animated: false)
             try await Task.sleep(for: .milliseconds(200))
             hosting.view.layoutIfNeeded()
             try attach(name + "-scrolled", window: window, requireRenderedBody: requireRenderedBody)
