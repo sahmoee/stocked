@@ -358,6 +358,7 @@ enum FinderService {
       if index % 128 == 0 { try await publish() }
     }
     trim()
+    await LinkedSourceCatalogue.shared.noteSearch(filters.query)
     var cursor: Int64 = 0
     var unavailable = false
     do {

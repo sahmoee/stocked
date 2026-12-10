@@ -986,7 +986,10 @@ final class RecipeDatabaseManager {
                 && !RecipeDisplayPolicy.isKnownPublisherPlaceholder($0.imageURL)
         }
         guard !Task.isCancelled else { return [] }
-        let corpus = archive + (await RecipeStore.shared.search(query, limit: limit))
+        // Linked rows appear only after this device completed them from the publisher page.
+        let linked = await LinkedSourceCatalogue.shared.searchMatches(query, limit: limit)
+        guard !Task.isCancelled else { return [] }
+        let corpus = archive + linked + (await RecipeStore.shared.search(query, limit: limit))
         guard !Task.isCancelled else { return [] }
         guard !corpus.isEmpty else { return primary }
 
@@ -1118,7 +1121,10 @@ final class RecipeDatabaseManager {
 
     nonisolated static func cataloguePage(after cursor: Int64) async throws -> (entries: [RecipeDatabaseEntry], cursor: Int64, done: Bool) {
         let page = try await GrowthDatabase.shared.recipePage(after: cursor)
-        return (page.entries.filter {
+        // Locally completed linked recipes join after the durable catalogue's last page. They
+        // live in their own store and are never written into the catalogue tables.
+        let linked = page.done ? await LinkedSourceCatalogue.shared.completedEntries() : []
+        return ((page.entries + linked).filter {
             !RecipeSourceBlocklist.isBlocked($0)
                 && !RecipeDisplayPolicy.isKnownPublisherPlaceholder($0.imageURL)
         }, page.cursor, page.done)

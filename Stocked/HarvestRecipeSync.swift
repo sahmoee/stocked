@@ -184,6 +184,11 @@ final class HarvestRecipeSync {
             }.value
             let entries = imports.map(\.entry)
             try Task.checkCancellation()
+            if managedPage {
+                // Linked rows share this id space: honour tombstones and prefer approved originals.
+                await LinkedSourceCatalogue.shared.observeManagedPage(
+                    withdrawn: withdrawals, approvedIDs: imports.compactMap(\.catalogueID))
+            }
             // Commit EVERY public row to the durable catalogue before the small
             // in-memory discovery snapshot can evict it, and before checkpointing.
             if !firstPageUnchanged {
@@ -217,6 +222,7 @@ final class HarvestRecipeSync {
             if next == nil { break }
           }
             lastPageSucceeded = true; catalogueError = false
+            if readMode == .approved { LinkedSourceCatalogue.shared.refreshIfStale(origin: origin) }
             return ingested
         } catch is CancellationError {
             return 0
@@ -293,7 +299,8 @@ nonisolated enum HarvestCataloguePage {
                       !withdrawals.contains(recipe.id),
                       ManagedStockedCatalogue.owns(imageURL: entry.imageURL, id: recipe.id) else { return nil }
             }
-            return HarvestImport(entry: entry, importedAt: recipe.importDate)
+            return HarvestImport(entry: entry, importedAt: recipe.importDate,
+                                 catalogueID: managedPage ? recipe.id : nil)
         }
         return (imports, next, withdrawals, managedPage)
     }
@@ -318,6 +325,8 @@ nonisolated enum ManagedStockedCatalogue {
 nonisolated struct HarvestImport: Sendable {
     var entry: RecipeDatabaseEntry
     var importedAt: Date
+    /// The managed catalogue id (64 hex) for approved rows; nil for legacy rows.
+    var catalogueID: String? = nil
 }
 
 nonisolated private struct HarvestWireRecipe: Decodable, Sendable {
