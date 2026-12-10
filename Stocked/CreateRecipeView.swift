@@ -100,7 +100,11 @@ struct CreateRecipeView: View {
                             formSection("Privacy") {
                                 Text("Saving keeps the recipe private to you and your household.")
                                     .font(.stocked(.footnote)).foregroundStyle(session.themeSecondaryText)
-                                if RecipeContributionPolicy.reviewDraftEnabled {
+                                if RecipeContributionPolicy.linkedReviewEnabled,
+                                   RecipeContributionPolicy.makeLinkedDraft(sourceURL: sourceURL,
+                                       agreementAccepted: true, featureEnabled: true) != nil {
+                                    Button("Share the public recipe link") { showContributionDraft = true }
+                                } else if RecipeContributionPolicy.reviewDraftEnabled && sourceURL.isEmpty {
                                     Button("Review a contribution draft") { showContributionDraft = true }
                                 }
                             }
@@ -441,7 +445,7 @@ struct CreateRecipeView: View {
             .sheet(isPresented: $showContributionDraft) {
                 RecipeContributionDraftView(title: title, servings: servings,
                     ingredients: ingredients.map { [$0.amount, $0.name].filter { !$0.isEmpty }.joined(separator: " ") },
-                    steps: instructions)
+                    steps: instructions, sourceURL: sourceURL)
             }
             .alert("Recipe was not saved", isPresented: Binding(get: { saveValidationError != nil }, set: { if !$0 { saveValidationError = nil } })) {
                 Button("OK") { saveValidationError = nil }

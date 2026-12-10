@@ -10,19 +10,18 @@ nonisolated struct RecipeContributionTransport: Sendable {
     private struct AppleIdentity: Encodable { let identityToken: String }
     typealias Load = @Sendable (URLRequest) async throws -> (Data, HTTPURLResponse)
     private let enabled: Bool
-    private let appKey: String
     private let load: Load
     private static let origin = URL(string: "https://api.sowensstudios.com")!
 
-    init(enabled: Bool, appKey: String, load: @escaping Load = { try await Self.loadBounded($0) }) {
-        self.enabled = enabled; self.appKey = appKey; self.load = load
+    init(enabled: Bool, load: @escaping Load = { try await Self.loadBounded($0) }) {
+        self.enabled = enabled; self.load = load
     }
 
     func authenticate(appleIdentity: String, expectedSubject: String) async throws -> Session {
         guard !expectedSubject.isEmpty, expectedSubject != "guest", !appleIdentity.isEmpty,
               appleIdentity.utf8.count <= 16_384 else { throw ClientError.signInRequired }
         let body = try JSONEncoder().encode(AppleIdentity(identityToken: appleIdentity))
-        let response: Exchange = try await request("/session/apple", method: "POST", body: body, good: [200])
+        let response: Exchange = try await request("/recipes/contributions/session", method: "POST", body: body, good: [200])
         // The fixed HTTPS server verifies Apple identity and signs this token; claims here are
         // an extra fail-closed client guard, not a replacement for server signature checking.
         let pieces = response.session.split(separator: ".", omittingEmptySubsequences: false)
@@ -36,7 +35,7 @@ nonisolated struct RecipeContributionTransport: Sendable {
         return .init(token: response.session, subject: claims.sub, expiry: Date(timeIntervalSince1970: claims.exp))
     }
 
-    func submit(_ draft: RecipeContributionPolicy.Payload, idempotencyKey: UUID, session: Session) async throws -> Receipt {
+    func submit<Draft: Encodable & Sendable>(_ draft: Draft, idempotencyKey: UUID, session: Session) async throws -> Receipt {
         let body = try JSONEncoder().encode(draft)
         guard body.count <= 32 * 1024 else { throw ClientError.invalidPayload }
         return try await request("/recipes/contributions", method: "POST", body: body,
@@ -64,11 +63,10 @@ nonisolated struct RecipeContributionTransport: Sendable {
         session: Session? = nil, idempotencyKey: UUID? = nil, good: Set<Int>) async throws -> T {
         guard enabled else { throw ClientError.disabled }
         if let session, session.expiry <= .now { throw ClientError.signInRequired }
-        let url = Self.origin.appendingPathComponent(String(path.dropFirst()))
+        let url = Self.origin.appendingPathComponent("stocked").appendingPathComponent(String(path.dropFirst()))
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
         req.httpMethod = method
         req.setValue("application/json", forHTTPHeaderField: "Accept")
-        if !appKey.isEmpty { req.setValue(appKey, forHTTPHeaderField: "X-Stocked-Key") }
         if let session { req.setValue(session.token, forHTTPHeaderField: "X-Stocked-Session") }
         if let idempotencyKey { req.setValue(idempotencyKey.uuidString.lowercased(), forHTTPHeaderField: "Idempotency-Key") }
         if let body {

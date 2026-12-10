@@ -7,6 +7,7 @@ struct RecipeContributionDraftView: View {
     let servings: Int
     let ingredients: [String]
     let steps: [String]
+    let sourceURL: String
     @Environment(\.dismiss) private var dismiss
     @Environment(AppSession.self) private var account
     @State private var recipeRights = false
@@ -19,23 +20,32 @@ struct RecipeContributionDraftView: View {
     @State private var confirmWithdraw = false
     @State private var submissionKey = UUID()
 
-    private var client: RecipeContributionTransport {
-        .init(enabled: RecipeContributionPolicy.reviewDraftEnabled, appKey: BuildConfig.stockedWorkerKey)
+    private var isLinked: Bool { !sourceURL.isEmpty }
+    private var featureEnabled: Bool {
+        isLinked ? RecipeContributionPolicy.linkedReviewEnabled : RecipeContributionPolicy.reviewDraftEnabled
     }
+    private var client: RecipeContributionTransport { .init(enabled: featureEnabled) }
 
     var body: some View {
         NavigationStack {
             Form {
                 Section("Your contribution") {
-                    Text("Submitting sends this preview for review. It does not change your private recipe.")
-                    Text(title)
-                    Text("Servings: \(servings)")
-                    Text(ingredients.joined(separator: "\n"))
-                    Text(steps.joined(separator: "\n"))
-                    Text("Private notes, photos and the original import file are never sent.")
+                    if isLinked {
+                        Text("Only the original public link is sent for review. Your edits, notes and photos stay private.")
+                        Text(sourceURL)
+                    } else {
+                        Text("Submitting sends this preview for review. It does not change your private recipe.")
+                        Text(title)
+                        Text("Servings: \(servings)")
+                        Text(ingredients.joined(separator: "\n"))
+                        Text(steps.joined(separator: "\n"))
+                        Text("Private notes, photos and the original import file are never sent.")
+                    }
                 }
                 Section("Permission") {
-                    Toggle("I wrote this recipe or have permission to share it.", isOn: $recipeRights)
+                    if !isLinked {
+                        Toggle("I wrote this recipe or have permission to share it.", isOn: $recipeRights)
+                    }
                     Toggle("I understand approved contributions may appear in the public catalogue.", isOn: $agreementAccepted)
                     if session == nil {
                         if account.isLoggedIn && !account.appleUserID.isEmpty {
@@ -44,7 +54,7 @@ struct RecipeContributionDraftView: View {
                         } else { Text("Sign in to Stocked with Apple first. Guest accounts cannot contribute.") }
                     }
                     Button("Submit for review", action: submit)
-                        .disabled(session == nil || activity != nil || !recipeRights || !agreementAccepted || didSubmit)
+                        .disabled(session == nil || activity != nil || (!isLinked && !recipeRights) || !agreementAccepted || didSubmit)
                 }
                 Section("Track or withdraw a contribution") {
                     TextField("Submission ID", text: $trackingID)
@@ -79,7 +89,7 @@ struct RecipeContributionDraftView: View {
 
     @MainActor
     private func beginAuthentication(_ result: Result<ASAuthorization, Error>) {
-        guard RecipeContributionPolicy.reviewDraftEnabled, activity == nil,
+        guard featureEnabled, activity == nil,
               case .success(let authorization) = result,
               let credential = authorization.credential as? ASAuthorizationAppleIDCredential,
               account.isLoggedIn, credential.user == account.appleUserID,
@@ -100,11 +110,20 @@ struct RecipeContributionDraftView: View {
     }
 
     private func submit() {
-        guard !didSubmit, activity == nil, let session, account.isLoggedIn, session.subject == account.appleUserID,
-              let draft = RecipeContributionPolicy.makeDraft(title: title, ingredients: ingredients, steps: steps,
+        guard !didSubmit, activity == nil, let session, account.isLoggedIn, session.subject == account.appleUserID else { return }
+        if isLinked {
+            guard let draft = RecipeContributionPolicy.makeLinkedDraft(sourceURL: sourceURL,
+                agreementAccepted: agreementAccepted, featureEnabled: featureEnabled) else { return }
+            submit(draft, session: session)
+        } else {
+            guard let draft = RecipeContributionPolicy.makeDraft(title: title, ingredients: ingredients, steps: steps,
                 servings: servings, explicitIntent: true, recipeRights: recipeRights,
-                agreementAccepted: agreementAccepted, featureEnabled: RecipeContributionPolicy.reviewDraftEnabled)
-        else { return }
+                agreementAccepted: agreementAccepted, featureEnabled: featureEnabled) else { return }
+            submit(draft, session: session)
+        }
+    }
+
+    private func submit<Draft: Encodable & Sendable>(_ draft: Draft, session: RecipeContributionTransport.Session) {
         let key = submissionKey
         run(session: session) {
             let response = try await client.submit(draft, idempotencyKey: key, session: session)
