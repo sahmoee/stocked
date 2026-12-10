@@ -66,3 +66,26 @@ final class LinkedSourceCatalogueTests: XCTestCase {
         XCTAssertEqual(fake.urls.count, requestsBefore)
     }
 }
+extension LinkedSourceCatalogueTests {
+    func testBrowseRejectsPartialAndPlaceholderRecipes() {
+        let source = "https://www.foodnetwork.com/recipes/test-rolls"
+        let complete = RecipeDatabaseEntry(
+            title: "Test Rolls", description: "", sourceURL: source,
+            prepTime: "5 min", cookTime: "10 min", totalTime: "15 min", servings: "4",
+            category: "", cuisine: "", tags: [], ingredients: ["1 cup flour"],
+            steps: ["Combine and bake."], imageURL: "https://food.fnr.sndimg.com/rolls.jpg")
+        XCTAssertTrue(CatalogueNativeRecipePolicy.isComplete(complete))
+        var directionsMissing = complete
+        directionsMissing.steps = [" "]
+        XCTAssertFalse(CatalogueNativeRecipePolicy.isComplete(directionsMissing))
+        var ingredientsMissing = complete
+        ingredientsMissing.ingredients = []
+        XCTAssertFalse(CatalogueNativeRecipePolicy.isComplete(ingredientsMissing))
+        var photoMissing = complete
+        photoMissing.imageURL = ""
+        XCTAssertFalse(CatalogueNativeRecipePolicy.isComplete(photoMissing))
+        var placeholder = complete
+        placeholder.imageURL = "https://food.fnr.sndimg.com/content/dam/images/food/editorial/homepage/fn-feature.jpg"
+        XCTAssertFalse(CatalogueNativeRecipePolicy.isComplete(placeholder))
+    }
+}
