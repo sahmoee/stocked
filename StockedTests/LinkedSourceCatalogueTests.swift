@@ -45,7 +45,7 @@ final class LinkedSourceCatalogueTests: XCTestCase {
         XCTAssertTrue(entry.sourceURL.hasPrefix("https://www.foodnetwork.com/recipes/rolls-"))
         XCTAssertEqual(entry.steps.count, 3)
         XCTAssertTrue(entry.imageURL.hasPrefix("https://food.fnr.sndimg.com/"))
-        XCTAssertEqual(entry.imageAttribution, "Photo: Food Network")
+        XCTAssertEqual(entry.imageAttribution, "Food Network")
         XCTAssertTrue(RecipeDisplayPolicy.isPresentable(title: entry.title, imageURL: entry.imageURL,
                                                         ingredients: entry.ingredients.count, steps: entry.steps.count,
                                                         sourceURL: entry.sourceURL))

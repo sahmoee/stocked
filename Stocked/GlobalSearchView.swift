@@ -289,7 +289,7 @@ struct GlobalSearchView: View {
         .onChange(of: NetworkMonitor.shared.isOnline) { _, _ in search.connectivityChanged() }
         .presentationDetents([.large])
         .stockedSheet(item: $selectedOnline) { recipe in
-            OnlineRecipeDetailView(recipe: recipe).environment(session)
+            StockedRecipeSheet(recipe: StockedRecipeDetail.recipe(from: recipe)).environment(session)
         }
         .stockedSheet(item: $selectedUserRecipe) { recipe in
             NavigationStack { UserRecipeDetailView(recipe: recipe).environment(session) }

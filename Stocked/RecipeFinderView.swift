@@ -252,7 +252,12 @@ struct RecipeFinderView: View {
     .stockedSheet(isPresented: $showUnifiedCatalog) { UnifiedCatalogView() }
     .stockedSheet(isPresented: $showRecipeSitePicks) { RecipeSitePicksView() }
     .stockedSheet(item: $preview, onDismiss: { logStep() }) { hit in
-      RecipeFinderPreview(hit: hit).environment(session)
+      // Every recipe with directions opens in the native Stocked recipe page.
+      if hit.recipe.instructions.contains(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
+        StockedRecipeSheet(recipe: hit.recipe).environment(session)
+      } else {
+        RecipeFinderPreview(hit: hit).environment(session)
+      }
     }
     .alert("Clear your choices?", isPresented: $model.flow.needsClearConfirmation) {
       Button("Keep choices", role: .cancel) {}

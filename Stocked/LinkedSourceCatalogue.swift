@@ -161,7 +161,7 @@ final class LinkedSourceCatalogue {
             steps: item.completion.steps,
             imageURL: item.completion.photoURL,
             author: nil, license: nil,
-            imageAttribution: "Photo: \(row.attribution)"
+            imageAttribution: row.attribution
         )
     }
 

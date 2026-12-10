@@ -834,7 +834,7 @@ struct RecipeVaultView: View {
             case .cuisineBrowse:
                 CuisineBrowseView().environment(session)
             case .online(let recipe):
-                OnlineRecipeDetailView(recipe: recipe).environment(session)   // #248
+                UserRecipeDetailView(recipe: StockedRecipeDetail.recipe(from: recipe)).environment(session)   // #248
             case .sources:
                 SourcesBrowserView(pool: discoverSnapshot.pool,
                                    onOpenRecipe: { navTarget = .online($0) },

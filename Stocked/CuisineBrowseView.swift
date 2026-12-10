@@ -181,7 +181,7 @@ struct CuisineRecipesView: View {
                 }
             }
             .navigationDestination(item: $selected) { recipe in
-                OnlineRecipeDetailView(recipe: recipe).environment(session)
+                UserRecipeDetailView(recipe: StockedRecipeDetail.recipe(from: recipe)).environment(session)
             }
             .task {
                 guard recipes.isEmpty else { return }

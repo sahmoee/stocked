@@ -775,7 +775,7 @@ struct ExpiringItemsView: View {
             .presentationDetents([.medium, .large])
         }
         .stockedSheet(item: $selectedRecipe) { recipe in
-            OnlineRecipeDetailView(recipe: recipe).environment(session)
+            StockedRecipeSheet(recipe: StockedRecipeDetail.recipe(from: recipe)).environment(session)
         }
     }
 

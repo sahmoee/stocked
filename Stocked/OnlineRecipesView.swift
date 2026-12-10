@@ -1290,7 +1290,7 @@ struct OnlineRecipesView: View {
             ImageCache.shared.cancelScheduledPrefetch(scope: prefetchScope)
         }
         .navigationDestination(item: $selected) { recipe in
-            OnlineRecipeDetailView(recipe: recipe).environment(session)
+            UserRecipeDetailView(recipe: StockedRecipeDetail.recipe(from: recipe)).environment(session)
         }
         .stockedSheet(isPresented: $showFilters) {
             BrowseFilterSheet(selectedCuisine: $selectedCuisine, selectedCategory: $selectedCategory,

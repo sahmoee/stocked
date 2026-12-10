@@ -280,9 +280,6 @@ struct UserRecipeDetailView: View {
                 if !recipe.belongsToMyCollection || !session.guestStore.userRecipes.contains(where: { $0.id == recipe.id }) {
                     Button("Save to My Collection", systemImage: "bookmark", action: saveToCollection)
                 }
-                if RecipeBrowserPolicy.url(recipe.attributedSourceURL ?? "") != nil {
-                    Button("View original recipe", systemImage: "safari") { showOriginalRecipe = true }
-                }
                 Button { renameText = recipe.title; showRenameAlert = true } label: {
                     Label("Rename", systemImage: "pencil")
                 }
