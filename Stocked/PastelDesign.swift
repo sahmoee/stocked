@@ -141,7 +141,7 @@ struct StockedPastelHome: View {
             }
             Button(action: onExpiring) {
                 StockedPhotoCard(title: "Expiring Soon", detail: expiringDetail,
-                                 assetName: "cook_photo_ingredient", minimumHeight: 152,
+                                 assetName: "home_photo_expiring", minimumHeight: 152,
                                  showsChevron: true)
             }
             .buttonStyle(StockedWidgetButtonStyle())

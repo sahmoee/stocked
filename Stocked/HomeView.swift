@@ -2619,7 +2619,10 @@ enum HomeWidget: String, CaseIterable, Hashable, Codable {
     var shortcutPhotoAsset: String {
         switch self {
         case .plannedMeals: return "cook_photo_later"
-        case .groceryCount, .shoppingList, .preferredStore, .nextRun, .stockLevel, .totalItems, .lowStock:
+        case .shoppingList: return "home_photo_shopping"
+        case .quickAdd: return "home_photo_add_item"
+        case .scanBarcodeW: return "home_photo_scan_barcode"
+        case .groceryCount, .preferredStore, .nextRun, .stockLevel, .totalItems, .lowStock:
             return "pantry_favorites"
         case .expiringCount, .useItSoon, .wasteSaved: return "cook_photo_expiring"
         case .mealsReady, .cookStreak, .cookNow, .discover, .readyToCook, .favorites:
